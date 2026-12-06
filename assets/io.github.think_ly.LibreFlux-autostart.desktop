@@ -2,7 +2,7 @@
 Type=Application
 Name=LibreFlux
 Comment=Screen colour scheduler (tray)
-Exec=libreflux
+Exec=libreflux run
 Icon=io.github.think_ly.LibreFlux
 NoDisplay=true
 X-GNOME-Autostart-enabled=true

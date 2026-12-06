@@ -3,6 +3,7 @@
 mod backend;
 mod colour;
 mod config;
+mod desktop;
 mod gui;
 mod panel;
 mod schedule;
@@ -29,6 +30,8 @@ Commands:
   pause [MIN]     Pause for MIN minutes (default: until resumed)
   resume          Resume the schedule
   quit            Quit LibreFlux (and close its window)
+  install         Add LibreFlux to the app launcher and start it at login
+  uninstall       Undo `install`
   status          Print the current colour temperature
   help            Show this help";
 
@@ -47,6 +50,18 @@ fn main() -> ExitCode {
         },
         Some("resume") => tray::resume().map_err(|e| e.to_string()),
         Some("quit") => gui::request_quit().map_err(|e| e.to_string()),
+        Some("install") => desktop::install()
+            .map(|()| {
+                println!(
+                    "LibreFlux is in your app launcher and will start when you log in.\n\
+                     Run `{} uninstall` to remove it.",
+                    desktop::self_path().display()
+                )
+            })
+            .map_err(|e| e.to_string()),
+        Some("uninstall") => desktop::uninstall()
+            .map(|()| println!("Removed LibreFlux from the app launcher and from startup."))
+            .map_err(|e| e.to_string()),
         Some("status") => {
             let t = schedule::target(
                 &config::Config::load(),

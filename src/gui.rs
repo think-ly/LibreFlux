@@ -288,6 +288,8 @@ struct SettingsApp {
     last_edit: Option<(Config, Instant, bool)>,
     /// Whether the open-time corner check has been done.
     placed: bool,
+    /// Whether LibreFlux starts at login (an autostart entry exists).
+    autostart: bool,
     /// Whether it has had keyboard focus since opening (for auto-hide).
     was_focused: bool,
 }
@@ -318,6 +320,7 @@ impl SettingsApp {
             frames: 0,
             last_edit: None,
             placed: false,
+            autostart: crate::desktop::autostart_enabled(),
             was_focused: false,
         }
     }
@@ -448,7 +451,11 @@ impl SettingsApp {
         // so a window that opens unfocused doesn't vanish straight away).
         match ctx.input(|i| i.viewport().focused) {
             Some(true) => self.was_focused = true,
-            Some(false) if self.was_focused && self.cfg.auto_hide => {
+            Some(false)
+                if self.was_focused
+                    && self.cfg.auto_hide
+                    && std::env::var_os("LIBREFLUX_SCREENSHOT").is_none() =>
+            {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             _ => {}
@@ -497,7 +504,14 @@ impl SettingsApp {
         now: chrono::DateTime<Local>,
     ) -> Option<u32> {
         let mut preview = None;
-        header(ui, &mut self.cfg, control, now);
+        let mut autostart = self.autostart;
+        header(ui, &mut self.cfg, &mut autostart, control, now);
+        if autostart != self.autostart && !ui.is_sizing_pass() {
+            match crate::desktop::set_autostart(autostart) {
+                Ok(()) => self.autostart = autostart,
+                Err(e) => eprintln!("libreflux: couldn't change startup setting: {e}"),
+            }
+        }
         ui.add_space(4.0);
 
         if let Some(t) = graph(
@@ -735,7 +749,13 @@ fn section(ui: &mut Ui, title: &str) {
 }
 
 /// Big swatch with the current colour, plus on/off and pause controls.
-fn header(ui: &mut Ui, cfg: &mut Config, control: &Control, now: chrono::DateTime<Local>) {
+fn header(
+    ui: &mut Ui,
+    cfg: &mut Config,
+    run_on_startup: &mut bool,
+    control: &Control,
+    now: chrono::DateTime<Local>,
+) {
     let target = schedule::target(cfg, control, now);
     egui::Sides::new().height(HEADER_HEIGHT).show(
         ui,
@@ -776,7 +796,7 @@ fn header(ui: &mut Ui, cfg: &mut Config, control: &Control, now: chrono::DateTim
                         None => String::new(),
                     },
                     Reason::Disabled => "screen colour is untouched".into(),
-                    r => format!("{} · {}", r.label(), describe(target.temp)),
+                    r => format!("{} - {}", r.label(), describe(target.temp)),
                 };
                 if target.reason == Reason::Preview {
                     // One label (not a row of two), so it's exactly as tall
@@ -791,7 +811,7 @@ fn header(ui: &mut Ui, cfg: &mut Config, control: &Control, now: chrono::DateTim
                         TextFormat::simple(font.clone(), PREVIEW_ORANGE),
                     );
                     job.append(
-                        &format!(" · {}", describe(target.temp)),
+                        &format!(" - {}", describe(target.temp)),
                         0.0,
                         TextFormat::simple(font, weak),
                     );
@@ -814,24 +834,30 @@ fn header(ui: &mut Ui, cfg: &mut Config, control: &Control, now: chrono::DateTim
             };
             let sp = ui.spacing();
             let box_w = sp.icon_width + sp.icon_spacing;
-            let width = (box_w + text_w("Enabled"))
-                .max(box_w + text_w("Keep on top"))
-                .max(box_w + text_w("Auto-hide"))
-                .ceil()
-                + 2.0;
-            let height = 3.0 * sp.interact_size.y + 2.0 * CHECKBOX_GAP;
+            // Two columns of two: Enabled / Auto-hide, Keep on top / Run on startup.
+            let col1 = box_w + text_w("Enabled").max(text_w("Auto-hide"));
+            let col2 = box_w + text_w("Keep on top").max(text_w("Run on startup"));
+            let width = (col1 + CHECKBOX_COLUMN_GAP + col2).ceil() + 2.0;
+            let height = 2.0 * sp.interact_size.y + CHECKBOX_GAP;
             ui.allocate_ui_with_layout(
                 vec2(width, height),
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
-                    ui.spacing_mut().item_spacing.y = CHECKBOX_GAP;
-                    ui.checkbox(&mut cfg.enabled, "Enabled");
-                    ui.checkbox(&mut cfg.always_on_top, "Keep on top")
-                    .on_hover_text(
-                        "Keep this window above others. Same as the window menu's \"Always on Top\".",
-                    );
-                    ui.checkbox(&mut cfg.auto_hide, "Auto-hide")
-                        .on_hover_text("Close this window when you click on something else");
+                    Grid::new("header_toggles")
+                        .num_columns(2)
+                        .spacing(vec2(CHECKBOX_COLUMN_GAP, CHECKBOX_GAP))
+                        .show(ui, |ui| {
+                            ui.checkbox(&mut cfg.enabled, "Enabled");
+                            ui.checkbox(&mut cfg.always_on_top, "Keep on top").on_hover_text(
+                                "Keep this window above others. Same as the window menu's \"Always on Top\".",
+                            );
+                            ui.end_row();
+                            ui.checkbox(&mut cfg.auto_hide, "Auto-hide")
+                                .on_hover_text("Close this window when you click on something else");
+                            ui.checkbox(run_on_startup, "Run on startup")
+                                .on_hover_text("Start LibreFlux when you log in");
+                            ui.end_row();
+                        });
                 },
             );
             let paused = control.is_paused(now.timestamp());
@@ -851,8 +877,11 @@ fn header(ui: &mut Ui, cfg: &mut Config, control: &Control, now: chrono::DateTim
 
 /// Vertical gap between the header's checkboxes.
 const CHECKBOX_GAP: f32 = 2.0;
-/// Height of the header row: three checkboxes (22 points each) and gaps.
-const HEADER_HEIGHT: f32 = 3.0 * 22.0 + 2.0 * CHECKBOX_GAP;
+/// Gap between the header's two columns of checkboxes.
+const CHECKBOX_COLUMN_GAP: f32 = 12.0;
+/// Height of the header row (fits the big colour swatch and two rows of
+/// checkboxes).
+const HEADER_HEIGHT: f32 = 50.0;
 
 /// Vertical position for a temperature: linear in mireds, so warm colours
 /// get as much room as they deserve. Neutral is at the top.
@@ -1258,14 +1287,14 @@ fn graph(
             Some(Grab::Point(i)) => {
                 let (m, k) = pts[i];
                 (
-                    format!("{}  {}  ·  {} K", POINT_NAMES[i], fmt_minutes(m), k),
+                    format!("{}  {}  -  {} K", POINT_NAMES[i], fmt_minutes(m), k),
                     x_of(m),
                 )
             }
             Some(Grab::Plateau(i)) => {
                 let k = plateaus(cfg, times)[i].2;
                 (
-                    format!("{}  ·  {} K  ({})", PLATEAU_NAMES[i], k, describe(k)),
+                    format!("{}  -  {} K  ({})", PLATEAU_NAMES[i], k, describe(k)),
                     p.x,
                 )
             }
@@ -1273,7 +1302,7 @@ fn graph(
                 let m = min_of(p.x);
                 let (k, phase) = temp_at(cfg, times, m);
                 (
-                    format!("{}  ·  {} K  ·  {}", fmt_minutes(m), k, phase.label()),
+                    format!("{}  -  {} K  -  {}", fmt_minutes(m), k, phase.label()),
                     p.x,
                 )
             }
@@ -1371,8 +1400,9 @@ fn zip_edit(ui: &mut Ui, cfg: &mut Config) {
     resp.on_hover_text("US ZIP code; fills in latitude and longitude");
 }
 
-/// Latitude or longitude box. Exactly 0 (the "not set" default) shows as
-/// "?", but is still 0 underneath and can be dragged or typed over as usual.
+/// Latitude or longitude box. Exactly 0 (the "not set" default) shows just
+/// the label, but is still 0 underneath and can be dragged or typed over as
+/// usual.
 fn coordinate_edit(ui: &mut Ui, value: &mut f64, limit: f64, prefix: &str) {
     ui.add(
         egui::DragValue::new(value)
@@ -1389,7 +1419,7 @@ fn coordinate_edit(ui: &mut Ui, value: &mut f64, limit: f64, prefix: &str) {
 
 fn fmt_coordinate(v: f64) -> String {
     if v == 0.0 {
-        return "?".into();
+        return String::new();
     }
     // Up to 3 decimals, without trailing zeros.
     let s = format!("{v:.3}");
@@ -1470,13 +1500,16 @@ fn schedule_controls(ui: &mut Ui, cfg: &mut Config, times: &Times) {
                         minutes_edit(ui, &mut cfg.sunset_lead_min);
                         ui.label(RichText::new("before the sun sets").weak());
                     });
-                    if times.real_sunset.is_none() {
-                        let note = if cfg.location_set() {
-                            "No sunset today at this location; using the fixed time."
-                        } else {
-                            "Enter a ZIP code or latitude and longitude. Until then, the fixed time is used."
-                        };
-                        ui.label(RichText::new(note).small().weak());
+                    // (Only a real location without a sunset, e.g. polar
+                    // night, gets a note; an unset one just shows empty boxes.)
+                    if times.real_sunset.is_none() && cfg.location_set() {
+                        ui.label(
+                            RichText::new(
+                                "No sunset today at this location; using the fixed time.",
+                            )
+                            .small()
+                            .weak(),
+                        );
                     }
                 }
                 ui.horizontal(|ui| {
@@ -1524,7 +1557,7 @@ mod tests {
         for _ in 0..2 {
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
                 let mut cfg = Config::default();
-                let r = ui.scope(|ui| header(ui, &mut cfg, control, now));
+                let r = ui.scope(|ui| header(ui, &mut cfg, &mut true, control, now));
                 height = r.response.rect.height();
             });
             // No renderer here, so discard the font texture uploads.
@@ -1573,7 +1606,13 @@ mod tests {
                         .invisible(),
                 );
                 let mut cfg = Config::default();
-                header(&mut sizer, &mut cfg, &Control::default(), Local::now());
+                header(
+                    &mut sizer,
+                    &mut cfg,
+                    &mut true,
+                    &Control::default(),
+                    Local::now(),
+                );
                 width = sizer.min_rect().width();
             });
             out.textures_delta.clear();
@@ -1644,8 +1683,8 @@ mod tests {
     }
 
     #[test]
-    fn unset_coordinates_show_a_question_mark() {
-        assert_eq!(fmt_coordinate(0.0), "?");
+    fn unset_coordinates_show_nothing() {
+        assert_eq!(fmt_coordinate(0.0), "");
         assert_eq!(fmt_coordinate(33.97), "33.97");
         assert_eq!(fmt_coordinate(-84.15), "-84.15");
         assert_eq!(fmt_coordinate(12.0), "12");

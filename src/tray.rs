@@ -144,7 +144,7 @@ pub fn status_line(t: &Target) -> String {
     match t.reason {
         Reason::Disabled => "Off".into(),
         Reason::Paused => "Paused".into(),
-        r => format!("{} K · {}", t.temp, r.label()),
+        r => format!("{} K - {}", t.temp, r.label()),
     }
 }
 
@@ -280,11 +280,11 @@ pub fn ensure_running() {
         Ok(lock) => drop(lock),
         Err(_) => return,
     }
-    let Ok(exe) = std::env::current_exe() else {
-        return;
-    };
+    let exe = crate::desktop::self_path();
     use std::os::unix::process::CommandExt;
+    // "run" explicitly: a bare AppImage launch opens the window instead.
     let spawned = Command::new(exe)
+        .arg("run")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         // Its own process group, so closing the window doesn't take it along.
@@ -306,7 +306,7 @@ fn settings_running(slot: &mut Option<Child>) -> bool {
 }
 
 fn spawn_settings() -> Option<Child> {
-    let exe = std::env::current_exe().ok()?;
+    let exe = crate::desktop::self_path();
     match Command::new(exe).arg("settings").spawn() {
         Ok(c) => Some(c),
         Err(e) => {
