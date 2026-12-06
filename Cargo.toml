@@ -1,0 +1,23 @@
+[package]
+name = "libreflux"
+version = "0.1.0"
+edition = "2024"
+description = "A f.lux-style colour temperature scheduler for GNOME and KDE Night Light, with a tray icon and an egui settings window"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+keywords = ["night-light", "gnome", "kde", "blue-light", "flux"]
+categories = ["gui"]
+
+[dependencies]
+chrono = "0.4.45"
+dirs = "7.0.0"
+eframe = { version = "0.38.0", default-features = false, features = ["glow", "wayland", "x11", "default_fonts", "accesskit"] }
+ksni = { version = "0.3.8", features = ["blocking"] }
+raw-window-handle = "0.6.2"
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.2.3"
+x11rb = { version = "0.13.2", features = ["randr"] }
+
+[profile.release]
+lto = "thin"
+strip = true
