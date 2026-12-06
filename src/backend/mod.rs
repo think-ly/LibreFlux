@@ -2,10 +2,11 @@
 //! night light, so the compositor does the actual (smooth, all-monitor)
 //! colour change:
 //!
-//! - [`gnome`]: GNOME Night Light, through its GSettings keys.
-//! - [`kde`]: KDE Plasma Night Light, through KWin's config and D-Bus.
+//! - [`gnome`]: GNOME Night Light, through its GSettings keys
+//! - [`kde`]: KDE Plasma Night Light, through `kwinrc` and KWin's D-Bus API
 
 pub mod gnome;
+mod kconfig;
 pub mod kde;
 
 use std::io;
@@ -14,15 +15,14 @@ use std::process::Command;
 use crate::colour::{MIN_TEMP, NEUTRAL_TEMP};
 
 pub trait Backend {
-    /// Human-readable name, for messages.
     fn name(&self) -> &'static str;
 
-    /// Set the screen to `temp` kelvin (`NEUTRAL_TEMP` or above means no tint).
+    /// Set the screen to `temp` kelvin (`NEUTRAL_TEMP` or above means no tint)
     fn apply(&mut self, temp: u32) -> io::Result<()>;
 
     /// Show `temp` temporarily (while a slider is dragged), or end the
-    /// preview with `None`. After ending a preview the caller calls
-    /// [`Backend::apply`] again.
+    /// preview with `None`; after ending a preview the caller calls
+    /// [`Backend::apply`] again
     fn preview(&mut self, temp: Option<u32>) -> io::Result<()> {
         match temp {
             Some(t) => self.apply(t),
@@ -31,14 +31,14 @@ pub trait Backend {
     }
 
     /// Forget what was last set, so the next `apply` writes everything again
-    /// (in case something else changed the settings meanwhile).
+    /// (in case something else changed the settings meanwhile)
     fn invalidate(&mut self);
 
-    /// Put the desktop back the way it was before we started.
+    /// Put the desktop's own night light settings back
     fn restore(&mut self) -> io::Result<()>;
 }
 
-/// Pick the backend for this desktop. `LIBREFLUX_BACKEND=gnome|kde` forces one.
+/// Pick the backend for this desktop; `LIBREFLUX_BACKEND=gnome|kde` forces one
 pub fn detect() -> io::Result<Box<dyn Backend>> {
     let forced = std::env::var("LIBREFLUX_BACKEND")
         .unwrap_or_default()
@@ -63,7 +63,7 @@ pub fn detect() -> io::Result<Box<dyn Backend>> {
     } else if desktop.contains("gnome") {
         gnome()
     } else {
-        // Unknown desktop: try both, report both failures.
+        // Unknown desktop: try both, report both failures
         gnome().or_else(|ge| {
             kde().map_err(|ke| {
                 io::Error::other(format!(
@@ -75,14 +75,14 @@ pub fn detect() -> io::Result<Box<dyn Backend>> {
 }
 
 /// Clamp to what night lights accept and round to 10 K: finer steps aren't
-/// visible and just cause churn.
+/// visible and just cause churn
 pub fn round_temp(temp: u32) -> u32 {
     (temp.clamp(MIN_TEMP, NEUTRAL_TEMP) + 5) / 10 * 10
 }
 
-/// Runs external commands. Real backends use [`System`]; tests record calls.
+/// Runs external commands; real backends use [`System`]; tests record calls
 pub trait Run {
-    /// Run `prog args…`, returning trimmed stdout, or an error with stderr.
+    /// Run a program, returning trimmed stdout, or an error with stderr
     fn run(&mut self, prog: &str, args: &[&str]) -> io::Result<String>;
 }
 
@@ -106,8 +106,8 @@ impl Run for System {
 pub mod testing {
     use super::*;
 
-    /// Records every command; answers from a list of (prefix, reply) rules.
-    /// A reply of `None` makes that command fail.
+    /// Records every command; answers from a list of (prefix, reply) rules
+    /// A reply of `None` makes that command fail
     #[derive(Default)]
     pub struct Fake {
         pub calls: Vec<String>,

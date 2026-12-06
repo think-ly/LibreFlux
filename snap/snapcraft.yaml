@@ -1,0 +1,58 @@
+name: libreflux
+title: LibreFlux
+base: core24
+version: '0.0.1'
+summary: Warm up your screen in the evening
+description: |
+  LibreFlux gradually warms your screen through the evening, up to a limit you
+  choose, and back to normal in the morning. It runs from a tray icon and
+  drives the desktop's own night light, on GNOME and KDE Plasma.
+
+  It never looks up your location and never connects to the internet.
+license: MIT OR Apache-2.0
+icon: assets/io.github.think_ly.LibreFlux.svg
+website: https://github.com/think-ly/LibreFlux
+issues: https://github.com/think-ly/LibreFlux/issues
+grade: stable
+confinement: strict
+platforms:
+  amd64:
+
+apps:
+  libreflux:
+    command: bin/libreflux
+    desktop: share/applications/io.github.think_ly.LibreFlux.desktop
+    # snapd starts this at login while the app's own autostart entry exists
+    # ($SNAP_USER_DATA/.config/autostart), which "Run on startup" manages
+    autostart: io.github.think_ly.LibreFlux.desktop
+    extensions: [gnome]
+    plugs:
+      - desktop
+      - desktop-legacy
+      - x11
+      - wayland
+      - opengl
+      - unity7
+      - gsettings
+      - kwinrc
+
+plugs:
+  kwinrc:
+    interface: personal-files
+    write:
+      - $HOME/.config/kwinrc
+
+parts:
+  libreflux:
+    plugin: rust
+    source: .
+    override-build: |
+      craftctl default
+      install -Dm644 assets/io.github.think_ly.LibreFlux.desktop -t "$CRAFT_PART_INSTALL/share/applications"
+      install -Dm644 assets/io.github.think_ly.LibreFlux.svg -t "$CRAFT_PART_INSTALL/share/icons/hicolor/scalable/apps"
+      install -Dm644 assets/io.github.think_ly.LibreFlux.metainfo.xml -t "$CRAFT_PART_INSTALL/share/metainfo"
+      install -Dm644 packaging/common/org.gnome.settings-daemon.plugins.color.gschema.xml \
+        -t "$CRAFT_PART_INSTALL/share/glib-2.0/schemas"
+      glib-compile-schemas "$CRAFT_PART_INSTALL/share/glib-2.0/schemas"
+    build-packages:
+      - libglib2.0-bin

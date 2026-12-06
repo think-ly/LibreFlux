@@ -1,5 +1,5 @@
 //! GNOME Night Light: kept on with an all-day manual schedule, and its
-//! temperature set to whatever the schedule wants.
+//! temperature set to whatever the schedule wants
 
 use std::fs;
 use std::io;
@@ -13,7 +13,7 @@ use crate::config::{state_dir, write_atomic};
 
 const SCHEMA: &str = "org.gnome.settings-daemon.plugins.color";
 
-/// The user's own Night Light settings, saved so Quit can put them back.
+/// The user's own Night Light settings, saved so Quit can put them back
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 struct Backup {
     enabled: bool,
@@ -31,7 +31,7 @@ pub struct Gnome<R: Run> {
 
 impl<R: Run> Gnome<R> {
     /// Check GNOME Night Light is available and save the user's settings
-    /// (unless a backup from an earlier run is still there).
+    /// (unless a backup from an earlier run is still there)
     pub fn new(run: R) -> io::Result<Self> {
         Self::with_backup_path(run, state_dir().join("gnome-night-light-backup.toml"))
     }
@@ -86,11 +86,11 @@ impl<R: Run> Backend for Gnome<R> {
         if temp >= NEUTRAL_TEMP {
             self.set("night-light-enabled", "false")?;
         } else if was_tinted {
-            // Night Light is already set up; only the colour changes.
+            // Night Light is already set up; only the colour changes
             self.set("night-light-temperature", &temp.to_string())?;
         } else {
             self.set("night-light-schedule-automatic", "false")?;
-            // from == to means "all day" to GNOME.
+            // from == to means "all day" to GNOME
             self.set("night-light-schedule-from", "0.0")?;
             self.set("night-light-schedule-to", "0.0")?;
             self.set("night-light-temperature", &temp.to_string())?;
@@ -126,7 +126,7 @@ impl<R: Run> Backend for Gnome<R> {
     }
 }
 
-/// Parse gsettings output such as `uint32 4000`.
+/// Parse gsettings output such as `uint32 4000`
 fn parse_u32(s: &str) -> Option<u32> {
     s.rsplit(' ').next()?.parse().ok()
 }

@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.think_ly.LibreFlux</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+
+  <name>LibreFlux</name>
+  <summary>Warm up your screen in the evening</summary>
+
+  <developer id="io.github.think_ly">
+    <name>think-ly</name>
+  </developer>
+
+  <description>
+    <p>
+      LibreFlux gradually warms your screen through the evening, up to a limit
+      you choose, and back to normal in the morning. It runs from a tray icon
+      and drives the desktop's own night light, on GNOME and KDE Plasma.
+    </p>
+    <ul>
+      <li>Four colours: daytime, sunset, wind-down and bedtime</li>
+      <li>A 24-hour graph you can drag to change times and colours</li>
+      <li>Sunset from a fixed time, or from a US ZIP code or coordinates</li>
+      <li>Live previews while you adjust</li>
+      <li>Never looks up your location and never connects to the internet</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">io.github.think_ly.LibreFlux.desktop</launchable>
+  <provides>
+    <binary>libreflux</binary>
+  </provides>
+
+  <url type="homepage">https://github.com/think-ly/LibreFlux</url>
+  <url type="bugtracker">https://github.com/think-ly/LibreFlux/issues</url>
+  <url type="vcs-browser">https://github.com/think-ly/LibreFlux</url>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>The schedule graph, colours and times</caption>
+      <image>https://raw.githubusercontent.com/think-ly/LibreFlux/main/assets/preview.png</image>
+    </screenshot>
+  </screenshots>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#ffbb81</color>
+    <color type="primary" scheme_preference="dark">#59412d</color>
+  </branding>
+
+  <content_rating type="oars-1.1" />
+
+  <requires>
+    <display_length compare="ge">520</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+
+  <releases>
+    <release version="0.0.1" date="2026-12-05">
+      <description>
+        <p>First release.</p>
+      </description>
+    </release>
+  </releases>
+</component>

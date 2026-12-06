@@ -1,5 +1,3 @@
-//! The settings window.
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -17,41 +15,41 @@ use crate::schedule::{self, Reason, Times, minute_of_day, temp_at};
 use crate::tray;
 use crate::x11::X11;
 
-/// How long a preview stays valid if the window stops refreshing it.
+/// How long a preview stays valid if the window stops refreshing it
 const PREVIEW_TTL: f64 = 2.0;
-/// Gap between the window and the screen corner it opens in (points).
+/// Focus must stay elsewhere this long before the window auto-hides
+const AUTO_HIDE_AFTER: Duration = Duration::from_millis(150);
+const POINT_HIT_RADIUS: f32 = 16.0;
+const PLATEAU_HIT_DISTANCE: f32 = 10.0;
+/// Gap between the window and the screen corner it opens in (points)
 const CORNER_GAP: f32 = 8.0;
 /// How often to check for "come forward" requests and for the desktop's
-/// "Always on Top" being toggled.
+/// "Always on Top" being toggled
 const X11_CHECK_EVERY: Duration = Duration::from_millis(300);
 /// How long to keep asking the window manager to apply an always-on-top
-/// change (including at startup, while the window appears).
+/// change (including at startup, while the window appears)
 const WM_SETTLE: Duration = Duration::from_millis(3000);
-/// Colour of the "Previewing" note.
 const PREVIEW_ORANGE: Color32 = Color32::from_rgb(255, 150, 40);
-/// Typing must pause this long before settings are written.
+/// Typing must pause this long before settings are written
 const SAVE_AFTER_IDLE: Duration = Duration::from_millis(500);
 /// Seconds the "Saved" note stays up after the last change (the final
-/// second is a fade-out).
+/// second is a fade-out)
 const SAVED_SHOWN_FOR: f32 = 3.0;
-/// Narrowest the graph is allowed to make the window.
+/// Narrowest the graph is allowed to make the window
 const GRAPH_MIN_WIDTH: f32 = 540.0;
-/// Minimum gap between preview writes while dragging.
+/// Minimum gap between preview writes while dragging
 const PREVIEW_EVERY: Duration = Duration::from_millis(80);
 
-/// Open the settings window, in the screen corner nearest the tray icon.
+/// Open the settings window, in the screen corner nearest the tray icon
 pub fn run() -> eframe::Result {
-    // Opening the window (e.g. from the app grid after Quit) also brings
-    // back the tray icon and the colour schedule, even if a window is
-    // already open.
-    // (A developer screenshot run is a throwaway window: it neither starts
-    // the background service nor counts as the one open window.)
+    // Opening the window also starts the background service if needed
+    // Screenshot runs skip this and the single-window lock
     let screenshot_run = std::env::var_os("LIBREFLUX_SCREENSHOT").is_some();
     if !screenshot_run {
         tray::ensure_running();
     }
 
-    // Only one settings window: if one is open, ask it to come forward.
+    // Only one settings window: if one is open, ask it to come forward
     let lock = if screenshot_run {
         None
     } else {
@@ -65,12 +63,10 @@ pub fn run() -> eframe::Result {
     }
     let _lock = lock;
 
-    // Run as an X11 window (XWayland on Wayland desktops). Wayland doesn't
-    // let apps keep themselves on top or place their windows, while under
-    // X11 both work on GNOME and KDE, and our pin uses the same window state
-    // as the desktop's own "Always on Top" menu item.
+    // Use X11 (XWayland): Wayland doesn't let apps stay on top or position
+    // their own windows
     if std::env::var_os("DISPLAY").is_some() {
-        // SAFETY: nothing else is running yet (no other threads exist).
+        // SAFETY: nothing else is running yet (no other threads exist)
         unsafe { std::env::remove_var("WAYLAND_DISPLAY") };
     }
 
@@ -85,7 +81,7 @@ pub fn run() -> eframe::Result {
         viewport: viewport
             .with_title("LibreFlux")
             .with_app_id(crate::APP_ID)
-            // Measured already; checked again once the window is up.
+            // Measured already; checked again once the window is up
             .with_inner_size(size)
             .with_min_inner_size([420.0, 300.0])
             .with_window_level(window_level(cfg.always_on_top))
@@ -103,7 +99,7 @@ pub fn run() -> eframe::Result {
 }
 
 /// For development: with `LIBREFLUX_SCREENSHOT=/path/file.ppm`, save a
-/// picture of the window once it has settled, then exit.
+/// picture of the window once it has settled, then exit
 fn developer_screenshot(ctx: &egui::Context) {
     let Some(path) = std::env::var_os("LIBREFLUX_SCREENSHOT") else {
         return;
@@ -124,7 +120,7 @@ fn developer_screenshot(ctx: &egui::Context) {
 
 /// The app icon, drawn from `assets/io.github.think_ly.LibreFlux.svg` (the same file the
 /// launcher and README use): its circle's radius, fill, rim colour and rim
-/// width are read from the SVG, so the two can't drift apart.
+/// width are read from the SVG, so the two can't drift apart
 fn app_icon(size: u32) -> std::sync::Arc<egui::IconData> {
     const SVG: &str = include_str!("../assets/io.github.think_ly.LibreFlux.svg");
     let attr = |name: &str| -> Option<&str> {
@@ -138,7 +134,7 @@ fn app_icon(size: u32) -> std::sync::Arc<egui::IconData> {
             .and_then(|v| u32::from_str_radix(v.trim_start_matches('#'), 16).ok())
             .map_or(default, |c| [(c >> 16) as u8, (c >> 8) as u8, c as u8])
     };
-    // The SVG's viewBox is 64 units wide.
+    // The SVG's viewBox is 64 units wide
     let scale = size as f32 / 64.0;
     let (cx, cy) = (num("cx", 32.0) * scale, num("cy", 32.0) * scale);
     let r = num("r", 23.68) * scale;
@@ -163,7 +159,7 @@ fn app_icon(size: u32) -> std::sync::Arc<egui::IconData> {
 }
 
 /// The window's size and position (points), worked out before it exists so
-/// that it appears straight away at its final size in the tray's corner.
+/// that it appears straight away at its final size in the tray's corner
 fn initial_geometry(app: &mut SettingsApp) -> (Vec2, Option<Pos2>) {
     let mut size = app.measure_headless();
     let Some(display) = crate::x11::Display::connect() else {
@@ -175,7 +171,7 @@ fn initial_geometry(app: &mut SettingsApp) -> (Vec2, Option<Pos2>) {
     let scale = display.scale();
     let area = display.work_area(mon);
     let (l, r, t, b) = display.typical_frame_extents().unwrap_or((0, 0, 0, 0));
-    // Fit on screen (frame included), in points.
+    // Fit on screen (frame included), in points
     let max = vec2(
         (area.width as f32 - (l + r) as f32) / scale - 2.0 * CORNER_GAP,
         (area.height as f32 - (t + b) as f32) / scale - 2.0 * CORNER_GAP,
@@ -196,7 +192,7 @@ fn window_level(on_top: bool) -> egui::WindowLevel {
     }
 }
 
-/// Held by the open settings window for as long as it's open.
+/// Held by the open settings window for as long as it's open
 fn settings_lock() -> std::io::Result<std::fs::File> {
     let dir = runtime_dir();
     std::fs::create_dir_all(&dir)?;
@@ -214,12 +210,12 @@ fn close_path() -> std::path::PathBuf {
     runtime_dir().join("close")
 }
 
-/// Ask the open settings window (if any) to close, e.g. on Quit.
+/// Ask the open settings window (if any) to close, eg on Quit
 pub fn request_close() -> std::io::Result<()> {
     crate::config::write_atomic(&close_path(), unix_now().to_string().as_bytes())
 }
 
-/// Ask the open settings window to come back to its corner and to the front.
+/// Ask the open settings window to come back to its corner and to the front
 pub fn request_raise() -> std::io::Result<()> {
     crate::config::write_atomic(&raise_path(), unix_now().to_string().as_bytes())
 }
@@ -228,12 +224,11 @@ fn quit_path() -> std::path::PathBuf {
     runtime_dir().join("quit")
 }
 
-/// Ask the background service to quit (it then closes this window too).
+/// Ask the background service to quit (it then closes this window too)
 pub fn request_quit() -> std::io::Result<()> {
     crate::config::write_atomic(&quit_path(), unix_now().to_string().as_bytes())
 }
 
-/// Seen by the background service's loop.
 pub fn quit_requested_since(seen: Option<SystemTime>) -> bool {
     let m = modified(&quit_path());
     m.is_some() && m != seen
@@ -259,39 +254,38 @@ struct SettingsApp {
     previewing: bool,
     last_preview_write: Instant,
     grab: Option<Grab>,
-    /// What "Auto" means on this machine.
+    /// What "Auto" means on this machine
     detected_12h: bool,
-    /// Frames left in which to fit the window to its contents.
+    /// Frames left in which to fit the window to its contents
     sizing_frames: u8,
-    /// Minute of day at the graph's left edge.
+    /// Minute of day at the graph's left edge
     graph_origin: f64,
-    /// When settings were last written, for the "Saved" note.
+    /// When settings were last written, for the "Saved" note
     saved_at: Option<Instant>,
-    /// Last seen "come forward" request from the tray or a second launch.
+    /// Last seen "come forward" request from the tray or a second launch
     raise_mtime: Option<SystemTime>,
-    /// Last seen "close" request (sent when LibreFlux quits).
+    /// Last seen "close" request (sent when LibreFlux quits)
     close_mtime: Option<SystemTime>,
     /// X11 connection for always-on-top sync and centring (`None` until
-    /// tried, `Some(None)` if this isn't an X11 window).
+    /// tried, `Some(None)` if this isn't an X11 window)
     x11: Option<Option<X11>>,
-    /// The always-on-top state the window currently has.
     on_top: bool,
-    /// When we last changed it ourselves (the window manager takes a
-    /// moment, so don't mistake the old state for a change by the user).
+    /// When LibreFlux last changed it (the window manager takes a
+    /// moment, so don't mistake the old state for a change by the user)
     on_top_changed_at: Option<Instant>,
     last_x11_check: Instant,
-    /// Frames drawn so far (for the developer screenshot switch).
+    /// Frames drawn so far (for the developer screenshot switch)
     frames: u32,
-    /// The unsaved settings and when they last changed (for waiting until
-    /// typing pauses before saving).
-    /// Also whether the change was made with a mouse button held.
+    /// Unsaved settings, when they last changed, and whether a mouse button
+    /// was held (typed edits wait for a pause before saving)
     last_edit: Option<(Config, Instant, bool)>,
-    /// Whether the open-time corner check has been done.
+    /// Whether the open-time corner check has been done
     placed: bool,
-    /// Whether LibreFlux starts at login (an autostart entry exists).
+    /// Whether LibreFlux starts at login (an autostart entry exists)
     autostart: bool,
-    /// Whether it has had keyboard focus since opening (for auto-hide).
-    was_focused: bool,
+    /// Auto-hide: when focus was lost, and whether the window has had focus
+    unfocused_since: Option<Instant>,
+    auto_hide_armed: bool,
 }
 
 impl SettingsApp {
@@ -313,7 +307,7 @@ impl SettingsApp {
             close_mtime: modified(&close_path()),
             x11: None,
             // Treated as just requested, so it's (re)applied once the window
-            // is on screen.
+            // is on screen
             on_top: cfg_on_top,
             on_top_changed_at: Some(Instant::now()),
             last_x11_check: Instant::now(),
@@ -321,12 +315,13 @@ impl SettingsApp {
             last_edit: None,
             placed: false,
             autostart: crate::desktop::autostart_enabled(),
-            was_focused: false,
+            unfocused_since: None,
+            auto_hide_armed: false,
         }
     }
 
     /// Pick up changes made elsewhere (tray menu, editing the file) as long
-    /// as we have nothing unsaved ourselves.
+    /// as there are no unsaved changes here
     fn reload_if_changed(&mut self) {
         let m = modified(&Config::path());
         if m != self.cfg_mtime {
@@ -340,7 +335,7 @@ impl SettingsApp {
 
     /// Write the settings once editing has finished: not while a mouse
     /// button is held (dragging a dot or slider), and not until typing has
-    /// paused for a moment, so a drag or a typed time is a single write.
+    /// paused for a moment, so a drag or a typed time is a single write
     fn save_if_changed(&mut self, ctx: &egui::Context, pointer_down: bool) {
         if self.cfg == self.saved {
             return;
@@ -353,7 +348,7 @@ impl SettingsApp {
             self.last_edit = Some((self.cfg.clone(), Instant::now(), pointer_down));
         }
         // Mouse edits (drags, clicks) save as soon as the button is up;
-        // typed edits once typing has paused.
+        // typed edits once typing has paused
         let idle = self
             .last_edit
             .as_ref()
@@ -391,16 +386,15 @@ impl SettingsApp {
             None => {}
         }
     }
-    /// Keep the pin, the window and the desktop's "Always on Top" in step,
-    /// and handle "come forward" requests.
+    /// Keep "Keep on top" and the desktop's "Always on Top" in step, and
+    /// handle "come forward" and "close" requests
     fn manage_window(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         if self.x11.is_none() {
             self.x11 = Some(X11::for_frame(frame));
         }
 
-        // The pin was toggled (or the window just opened): ask the window
-        // manager, and keep asking until it confirms. It ignores requests
-        // made before the window is on screen.
+        // Keep on top changed (or the window just opened); repeat the request
+        // until the window manager applies it
         if self.cfg.always_on_top != self.on_top {
             self.on_top = self.cfg.always_on_top;
             self.on_top_changed_at = Some(Instant::now());
@@ -419,22 +413,22 @@ impl SettingsApp {
                     .on_top_changed_at
                     .is_some_and(|t| t.elapsed() < WM_SETTLE);
                 if ours_pending {
-                    // Not applied yet: ask again.
+                    // Not applied yet: ask again
                     ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(window_level(
                         self.on_top,
                     )));
                 } else {
-                    // The desktop's own "Always on Top" was toggled: follow it.
+                    // The desktop's own "Always on Top" was toggled: follow it
                     self.on_top = actual;
                     self.cfg.always_on_top = actual;
                 }
             } else if self.x11.as_ref().is_some_and(Option::is_some) {
-                // Confirmed (or nothing to do).
+                // Confirmed (or nothing to do)
                 self.on_top_changed_at = None;
             }
         }
 
-        // LibreFlux was quit from the tray: close with it.
+        // LibreFlux was quit from the tray: close with it
         let m = modified(&close_path());
         if m != self.close_mtime {
             self.close_mtime = m;
@@ -442,27 +436,36 @@ impl SettingsApp {
         }
 
         // Once the window is up and fitted, make sure it really is in the
-        // corner (it normally already is, as it was created there).
+        // corner (it normally already is, as it was created there)
         if !self.placed && self.sizing_frames == 0 && self.move_to_corner(ctx) {
             self.placed = true;
         }
 
-        // Auto-hide: close once focus moves elsewhere (after having had it,
-        // so a window that opens unfocused doesn't vanish straight away).
+        // Auto-hide: close when focus moves elsewhere (once the window has had
+        // focus, and ignoring momentary flickers)
         match ctx.input(|i| i.viewport().focused) {
-            Some(true) => self.was_focused = true,
-            Some(false)
-                if self.was_focused
-                    && self.cfg.auto_hide
-                    && std::env::var_os("LIBREFLUX_SCREENSHOT").is_none() =>
-            {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            Some(true) => {
+                self.unfocused_since = None;
+                self.auto_hide_armed = true;
             }
-            _ => {}
+            Some(false) => {
+                let enabled = self.cfg.auto_hide
+                    && self.auto_hide_armed
+                    && std::env::var_os("LIBREFLUX_SCREENSHOT").is_none();
+                if enabled {
+                    let since = *self.unfocused_since.get_or_insert_with(Instant::now);
+                    if since.elapsed() >= AUTO_HIDE_AFTER {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    } else {
+                        ctx.request_repaint_after(AUTO_HIDE_AFTER);
+                    }
+                }
+            }
+            None => {}
         }
 
         // Tray clicked again or launched a second time: back to the corner,
-        // and to the front.
+        // and to the front
         let m = modified(&raise_path());
         if m != self.raise_mtime {
             self.raise_mtime = m;
@@ -473,8 +476,8 @@ impl SettingsApp {
     }
 
     /// Move the window into the tray's corner of the primary monitor's usable
-    /// area (clear of panels), with a small gap. Returns false if it
-    /// couldn't yet.
+    /// area (clear of panels), with a small gap; returns false if it
+    /// couldn't yet
     fn move_to_corner(&self, ctx: &egui::Context) -> bool {
         let Some(Some(x11)) = &self.x11 else {
             return false;
@@ -485,7 +488,7 @@ impl SettingsApp {
         let area = x11.display().work_area(mon);
         let (inner, ppp) = ctx.input(|i| (i.viewport().inner_rect, i.pixels_per_point()));
         let Some(inner) = inner else { return false };
-        // X11 works in pixels, egui in points.
+        // X11 works in pixels, egui in points
         let (l, r, t, b) = x11.frame_extents().unwrap_or((0, 0, 0, 0));
         let w = inner.width() * ppp + (l + r) as f32;
         let h = inner.height() * ppp + (t + b) as f32;
@@ -495,7 +498,7 @@ impl SettingsApp {
         true
     }
 
-    /// Everything in the window. Returns a temperature to preview, if any.
+    /// Everything in the window; returns a temperature to preview, if any
     fn contents(
         &mut self,
         ui: &mut Ui,
@@ -537,7 +540,7 @@ impl SettingsApp {
 
         ui.add_space(10.0);
         // "Saved" for a few seconds (fading out) after each write, otherwise
-        // nothing. Nothing is written mid-drag, so nothing is shown then.
+        // nothing; nothing is written mid-drag, so nothing is shown then
         let status = self
             .saved_at
             .map(|t| t.elapsed().as_secs_f32())
@@ -560,7 +563,7 @@ impl SettingsApp {
                 reset
             },
             |ui| {
-                // Right side is laid out right-to-left, so listed in reverse.
+                // Right side is laid out right-to-left, so listed in reverse
                 if ui
                     .button("Quit")
                     .on_hover_text("Quit LibreFlux: stop changing the screen colour and close")
@@ -589,7 +592,7 @@ impl SettingsApp {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
         if reset {
-            // Keep the app's own preferences; reset the schedule.
+            // Keep the app's own preferences; reset the schedule
             self.cfg = Config {
                 enabled: self.cfg.enabled,
                 time_format,
@@ -601,12 +604,8 @@ impl SettingsApp {
         preview
     }
 
-    /// Measure the contents at their natural size (without drawing them) and
-    /// resize the window to fit exactly, capped to the screen. Runs for the
-    /// first few frames only, because the monitor size isn't always known on
-    /// the very first one; after that the user is free to resize.
     /// The window size (points) that shows all the contents at their
-    /// natural size. Call at the start of the central panel.
+    /// natural size; call at the start of the central panel
     fn measure_window(
         &mut self,
         ui: &mut Ui,
@@ -614,10 +613,10 @@ impl SettingsApp {
         times: &Times,
         now: chrono::DateTime<Local>,
     ) -> Vec2 {
-        // Space the panel's margins take, measured before anything is added.
+        // Space the panel's margins take, measured before anything is added
         let margins = ui.ctx().content_rect().size() - ui.available_rect_before_wrap().size();
         // Lay out in an invisible, generously sized child that takes no
-        // space in the real layout, so nothing wraps or gets squeezed.
+        // space in the real layout, so nothing wraps or gets squeezed
         let area = Rect::from_min_size(ui.max_rect().min, vec2(4000.0, 4000.0));
         let mut sizer = ui.new_child(
             egui::UiBuilder::new()
@@ -633,7 +632,7 @@ impl SettingsApp {
     }
 
     /// Measure the window before it exists, by laying it out once in a
-    /// headless egui with the same style and fonts.
+    /// headless egui with the same style and fonts
     fn measure_headless(&mut self) -> Vec2 {
         let ctx = egui::Context::default();
         setup_style(&ctx);
@@ -642,14 +641,14 @@ impl SettingsApp {
         let control = Control::load();
         let times = Times::for_date(&self.cfg, now.date_naive());
         let mut size = Vec2::ZERO;
-        // Two passes: the first loads the fonts.
+        // Two passes: the first loads the fonts
         for _ in 0..2 {
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     size = self.measure_window(ui, &control, &times, now);
                 });
             });
-            // No renderer here, so discard the font texture uploads.
+            // No renderer here, so discard the font texture uploads
             out.textures_delta.clear();
         }
         size
@@ -664,6 +663,8 @@ impl SettingsApp {
         USE_12H.store(twelve, Ordering::Relaxed);
     }
 
+    /// For the first few frames only, resize the window to fit its contents
+    /// (capped to the screen); after that the user is free to resize
     fn fit_window(
         &mut self,
         ui: &mut Ui,
@@ -672,16 +673,16 @@ impl SettingsApp {
         now: chrono::DateTime<Local>,
     ) {
         self.sizing_frames -= 1;
-        // Finish fitting quickly rather than waiting for the next timed repaint.
+        // Finish fitting quickly rather than waiting for the next timed repaint
         ui.ctx().request_repaint();
         let window = ui.ctx().content_rect().size();
         let mut want = self.measure_window(ui, control, times, now);
         if let Some(screen) = ui.ctx().input(|i| i.viewport().monitor_size) {
-            // Leave room for the top bar and window title.
+            // Leave room for the top bar and window title
             want = want.min(screen - vec2(40.0, 120.0));
         }
         // Keep asking until the window really is that size: the first request
-        // can arrive before the compositor has finished mapping the window.
+        // can arrive before the compositor has finished mapping the window
         if (window - want).abs().max_elem() > 0.5 {
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::InnerSize(want));
@@ -700,7 +701,7 @@ impl Drop for SettingsApp {
 impl eframe::App for SettingsApp {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         // Keep the clock moving, and notice "come forward" requests and
-        // always-on-top changes promptly.
+        // always-on-top changes promptly
         ui.ctx().request_repaint_after(X11_CHECK_EVERY);
         self.reload_if_changed();
         self.manage_window(&ui.ctx().clone(), frame);
@@ -748,7 +749,7 @@ fn section(ui: &mut Ui, title: &str) {
     ui.separator();
 }
 
-/// Big swatch with the current colour, plus on/off and pause controls.
+/// Big swatch with the current colour, plus on/off and pause controls
 fn header(
     ui: &mut Ui,
     cfg: &mut Config,
@@ -800,7 +801,7 @@ fn header(
                 };
                 if target.reason == Reason::Preview {
                     // One label (not a row of two), so it's exactly as tall
-                    // as the normal line and nothing below moves.
+                    // as the normal line and nothing below moves
                     use egui::text::{LayoutJob, TextFormat};
                     let font = egui::TextStyle::Body.resolve(ui.style());
                     let weak = ui.visuals().weak_text_color();
@@ -822,9 +823,8 @@ fn header(
             });
         },
         |ui| {
-            // Right-to-left: the checkboxes are rightmost, Pause to their left.
-            // A column only as wide as its widest checkbox. (A plain
-            // `vertical` here would claim all the free space to its left.)
+            // Right-to-left, so the checkboxes end up rightmost; fixed width:
+            // a plain `vertical` would take all the free space
             let font = egui::TextStyle::Body.resolve(ui.style());
             let text_w = |t: &str| {
                 ui.painter()
@@ -834,7 +834,7 @@ fn header(
             };
             let sp = ui.spacing();
             let box_w = sp.icon_width + sp.icon_spacing;
-            // Two columns of two: Enabled / Auto-hide, Keep on top / Run on startup.
+            // Two columns of two: Enabled / Auto-hide, Keep on top / Run on startup
             let col1 = box_w + text_w("Enabled").max(text_w("Auto-hide"));
             let col2 = box_w + text_w("Keep on top").max(text_w("Run on startup"));
             let width = (col1 + CHECKBOX_COLUMN_GAP + col2).ceil() + 2.0;
@@ -875,16 +875,14 @@ fn header(
     );
 }
 
-/// Vertical gap between the header's checkboxes.
 const CHECKBOX_GAP: f32 = 2.0;
-/// Gap between the header's two columns of checkboxes.
 const CHECKBOX_COLUMN_GAP: f32 = 12.0;
 /// Height of the header row (fits the big colour swatch and two rows of
-/// checkboxes).
+/// checkboxes)
 const HEADER_HEIGHT: f32 = 50.0;
 
 /// Vertical position for a temperature: linear in mireds, so warm colours
-/// get as much room as they deserve. Neutral is at the top.
+/// get as much room as they deserve; neutral is at the top
 fn temp_frac(kelvin: u32) -> f32 {
     let m = 1e6 / kelvin.max(1) as f32;
     let top = 1e6 / NEUTRAL_TEMP as f32;
@@ -892,7 +890,7 @@ fn temp_frac(kelvin: u32) -> f32 {
     ((bottom - m) / (bottom - top)).clamp(0.0, 1.0)
 }
 
-/// Inverse of [`temp_frac`], snapped to 50 K.
+/// Inverse of [`temp_frac`], snapped to 50 K
 fn frac_temp(frac: f32) -> u32 {
     let top = 1e6 / NEUTRAL_TEMP as f32;
     let bottom = 1e6 / MIN_TEMP as f32;
@@ -901,7 +899,7 @@ fn frac_temp(frac: f32) -> u32 {
     k.clamp(MIN_TEMP, NEUTRAL_TEMP)
 }
 
-/// Whether times are shown as 12-hour (set once per frame from the config).
+/// Whether times are shown as 12-hour (set once per frame from the config)
 static USE_12H: AtomicBool = AtomicBool::new(false);
 
 fn use_12h() -> bool {
@@ -910,7 +908,7 @@ fn use_12h() -> bool {
 
 /// Does this desktop/region use a 12-hour clock? GNOME's own clock setting
 /// wins (it follows the region unless the user changed it); otherwise ask the
-/// locale whether its time format has an AM/PM marker.
+/// locale whether its time format has an AM/PM marker
 fn detect_12h() -> bool {
     let run = |cmd: &str, args: &[&str]| {
         std::process::Command::new(cmd)
@@ -947,7 +945,7 @@ fn fmt_minutes(m: f64) -> String {
     }
 }
 
-/// Short hour label for the graph axis: "6a"/"6p" or "06".
+/// Short hour label for the graph axis: "6a"/"6p" or "06"
 fn fmt_hour(h: u32) -> String {
     if use_12h() {
         let h12 = if h.is_multiple_of(12) { 12 } else { h % 12 };
@@ -957,26 +955,26 @@ fn fmt_hour(h: u32) -> String {
     }
 }
 
-/// Signed difference `b - a` in minutes, wrapped into -720..720.
+/// Signed difference `b - a` in minutes, wrapped into -720..720
 fn minutes_between(a: f64, b: f64) -> f64 {
     (b - a + 720.0).rem_euclid(1440.0) - 720.0
 }
 
-/// Something on the graph that can be dragged.
+/// Something on the graph that can be dragged
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Grab {
-    /// One of the six corners of the curve (index into `handles`).
+    /// One of the six corners of the curve (index into `handles`)
     Point(usize),
-    /// A flat part of the curve: daytime or night. Drags its height.
+    /// A flat part of the curve: daytime or night; drags its height
     Plateau(usize),
-    /// Empty space: preview the colour at the pointer's time.
+    /// Empty space: preview the colour at the pointer's time
     Scrub,
 }
 
 const POINT_NAMES: [&str; 6] = ["Wake", "Day", "Sunset", "Evening", "Wind-down", "Bedtime"];
 const PLATEAU_NAMES: [&str; 2] = ["Daytime", "Night"];
 
-/// Corners of the curve as (minute, kelvin).
+/// Corners of the curve as (minute, kelvin)
 fn handles(cfg: &Config, times: &Times) -> [(f64, u32); 6] {
     let b = schedule::breakpoints(cfg, times);
     [
@@ -989,7 +987,7 @@ fn handles(cfg: &Config, times: &Times) -> [(f64, u32); 6] {
     ]
 }
 
-/// Flat stretches as (start minute, end minute, kelvin); they may wrap past midnight.
+/// Flat stretches as (start minute, end minute, kelvin); they may wrap past midnight
 fn plateaus(cfg: &Config, times: &Times) -> [(f64, f64, u32); 2] {
     let b = schedule::breakpoints(cfg, times);
     [
@@ -999,8 +997,8 @@ fn plateaus(cfg: &Config, times: &Times) -> [(f64, f64, u32); 2] {
 }
 
 /// Keep point `i`, dragged to minute `m`, between the points either side of
-/// it, so points can't pass each other. The first and last points are
-/// bounded by the graph's edges instead (`origin` is its left edge).
+/// it, so points can't pass each other; the first and last points are
+/// bounded by the graph's edges instead (`origin` is its left edge)
 fn clamp_between_neighbours(i: usize, m: f64, pts: &[(f64, u32)], origin: f64) -> f64 {
     let rel = |x: f64| (x - origin).rem_euclid(1440.0);
     let lo = if i == 0 { 0.0 } else { rel(pts[i - 1].0) };
@@ -1017,8 +1015,8 @@ fn in_span(m: f64, start: f64, end: f64) -> bool {
     len > 0.0 && (m - start).rem_euclid(1440.0) <= len
 }
 
-/// Apply a drag of `grab` to the settings. `m` is the pointer's minute
-/// (snapped), `k` its temperature (snapped).
+/// Apply a drag of `grab` to the settings; `m` is the pointer's minute
+/// (snapped), `k` its temperature (snapped)
 fn apply_drag(cfg: &mut Config, times: &Times, grab: Grab, m: f64, k: u32) {
     let clamp_fade = |v: f64| v.round().clamp(0.0, 360.0) as u16;
     let at = |m: f64| ClockTime((m.rem_euclid(1440.0).round() as u16) % 1440);
@@ -1034,7 +1032,7 @@ fn apply_drag(cfg: &mut Config, times: &Times, grab: Grab, m: f64, k: u32) {
         Grab::Point(2) => {
             match times.real_sunset {
                 // With a location the sun sets the time, so dragging
-                // changes how long before sunset the fade starts.
+                // changes how long before sunset the fade starts
                 Some(real) => {
                     cfg.sunset_lead_min = minutes_between(m, real).round().clamp(0.0, 360.0) as u16
                 }
@@ -1060,8 +1058,8 @@ fn apply_drag(cfg: &mut Config, times: &Times, grab: Grab, m: f64, k: u32) {
     }
 }
 
-/// The 24-hour curve, with draggable corners and flat sections.
-/// Returns a temperature to preview while something is being dragged.
+/// The 24-hour curve, with draggable corners and flat sections
+/// Returns a temperature to preview while something is being dragged
 fn graph(
     ui: &mut Ui,
     cfg: &mut Config,
@@ -1070,7 +1068,7 @@ fn graph(
     grab: &mut Option<Grab>,
     origin: &mut f64,
 ) -> Option<u32> {
-    // The graph stretches to the window; when measuring, ask for a sensible minimum.
+    // The graph stretches to the window; when measuring, ask for a sensible minimum
     let width = if ui.is_sizing_pass() {
         GRAPH_MIN_WIDTH
     } else {
@@ -1081,18 +1079,16 @@ fn graph(
     painter.rect_filled(rect, CornerRadius::same(8), Color32::from_gray(22));
 
     let plot = Rect::from_min_max(rect.min + vec2(12.0, 24.0), rect.max - vec2(12.0, 22.0));
-    // The graph's 24 hours start an hour before wake time (on the hour), so
-    // the schedule reads left to right in order and the night, even past
-    // midnight, sits at the end. The start stays put while dragging, so a
-    // point dragged to an edge stops there instead of wrapping around.
+    // The graph starts an hour before wake time so the day reads left to
+    // right; frozen while dragging so points stop at the edges
     if grab.is_none() {
         *origin = (((times.wake - 60.0) / 60.0).floor() * 60.0).rem_euclid(1440.0);
     }
     let origin = *origin;
     let x_of =
         |min: f64| plot.left() + ((min - origin).rem_euclid(1440.0) / 1440.0) as f32 * plot.width();
-    // Pointer x to minute of day. Capped 5 minutes short of the right edge,
-    // which is the same moment as the left edge.
+    // Pointer x to minute of day; capped 5 minutes short of the right edge,
+    // which is the same moment as the left edge
     let min_of = |x: f32| {
         let frac = ((x - plot.left()) / plot.width()).clamp(0.0, 1435.0 / 1440.0) as f64;
         (origin + frac * 1440.0).rem_euclid(1440.0)
@@ -1104,32 +1100,60 @@ fn graph(
     // --- what is under the pointer? -------------------------------------
     let pointer = resp.hover_pos().or(resp.interact_pointer_pos());
     let pts = handles(cfg, times);
-    let hovered: Option<Grab> = pointer.map(|p| {
+    let target_at = |p: Pos2| {
         let near_point = pts
             .iter()
             .enumerate()
             .map(|(i, &(m, k))| (i, pos2(x_of(m), y_of(k)).distance(p)))
-            .filter(|&(_, d)| d <= 11.0)
+            .filter(|&(_, d)| d <= POINT_HIT_RADIUS)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(i, _)| Grab::Point(i));
         let near_plateau = || {
             plateaus(cfg, times)
                 .iter()
-                .position(|&(a, b, k)| in_span(min_of(p.x), a, b) && (y_of(k) - p.y).abs() <= 7.0)
+                .position(|&(a, b, k)| {
+                    in_span(min_of(p.x), a, b) && (y_of(k) - p.y).abs() <= PLATEAU_HIT_DISTANCE
+                })
                 .map(Grab::Plateau)
         };
         near_point.or_else(near_plateau).unwrap_or(Grab::Scrub)
-    });
+    };
+    let hovered: Option<Grab> = pointer.map(target_at);
 
     // --- dragging -------------------------------------------------------
-    if resp.drag_started() {
-        *grab = hovered;
+    // Decide what's grabbed from where the button went down, as soon as it
+    // does: waiting for egui's drag threshold lets the pointer drift off a
+    // dot first; the offset keeps the dot from jumping to the pointer
+    let offset_id = resp.id.with("grab_offset");
+    let (pressed, press_origin, down) = ui.input(|i| {
+        (
+            i.pointer.primary_pressed(),
+            i.pointer.press_origin(),
+            i.pointer.primary_down(),
+        )
+    });
+    if pressed && let Some(origin_pos) = press_origin.filter(|p| rect.contains(*p)) {
+        let g = target_at(origin_pos);
+        let offset = match g {
+            Grab::Point(i) => pos2(x_of(pts[i].0), y_of(pts[i].1)) - origin_pos,
+            _ => Vec2::ZERO,
+        };
+        *grab = Some(g);
+        ui.data_mut(|d| d.insert_temp(offset_id, offset));
     }
-    if !resp.dragged() && !resp.is_pointer_button_down_on() {
+    if !down {
         *grab = None;
     }
+    // Nothing changes until the pointer has actually moved
+    let moved = match (press_origin, pointer) {
+        (Some(o), Some(p)) => o.distance(p) >= 2.0,
+        _ => false,
+    };
+    let offset: Vec2 = ui.data(|d| d.get_temp(offset_id)).unwrap_or_default();
     let mut preview = None;
-    if let (Some(g), Some(p)) = (*grab, pointer) {
+    if let (Some(g), Some(p)) = (*grab, pointer.map(|p| p + offset))
+        && (moved || g == Grab::Scrub)
+    {
         let mut m = snap5(min_of(p.x));
         if let Grab::Point(i) = g {
             m = clamp_between_neighbours(i, m, &pts, origin);
@@ -1141,13 +1165,13 @@ fn graph(
             _ => k,
         });
     } else if resp.is_pointer_button_down_on() {
-        // Pressed but not yet dragging: preview the time under the pointer.
+        // Pressed but not yet dragging: preview the time under the pointer
         if let Some(p) = pointer {
             preview = Some(temp_at(cfg, times, min_of(p.x)).0);
         }
     }
 
-    // Cursor feedback.
+    // Cursor feedback
     let active = grab.or(hovered);
     match active {
         Some(Grab::Point(_)) => ui.ctx().set_cursor_icon(if grab.is_some() {
@@ -1159,14 +1183,14 @@ fn graph(
         _ => {}
     }
 
-    // Recompute after any drag so the drawing matches the new settings.
+    // Recompute after any drag so the drawing matches the new settings
     let times = &Times::for_date(cfg, Local::now().date_naive());
     let pts = handles(cfg, times);
 
     // --- drawing --------------------------------------------------------
     let grid = Stroke::new(1.0, Color32::from_white_alpha(14));
     let label_font = FontId::proportional(11.0);
-    // Lines every 3 hours, on hours divisible by 3.
+    // Lines every 3 hours, on hours divisible by 3
     let first = (origin / 180.0).ceil() * 180.0;
     for i in 0..8 {
         let m = first + i as f64 * 180.0;
@@ -1184,7 +1208,7 @@ fn graph(
         );
     }
 
-    // Filled area: one thin column per couple of pixels, each in its colour.
+    // Filled area: one thin column per couple of pixels, each in its colour
     let step = 2.0;
     let mut x = plot.left();
     let mut curve = Vec::new();
@@ -1203,7 +1227,7 @@ fn graph(
         Stroke::new(2.0, Color32::from_white_alpha(200)),
     ));
 
-    // Highlight the plateau being hovered or dragged.
+    // Highlight the plateau being hovered or dragged
     if let Some(Grab::Plateau(i)) = active {
         let (a, b, k) = plateaus(cfg, times)[i];
         let y = y_of(k);
@@ -1217,7 +1241,7 @@ fn graph(
         }
     }
 
-    // Labels for wake / sunset / bedtime along the top.
+    // Labels for wake / sunset / bedtime along the top
     for (name, i) in [("wake", 0), ("sunset colors", 2), ("bedtime", 5)] {
         let x = x_of(pts[i].0);
         painter.vline(
@@ -1225,7 +1249,7 @@ fn graph(
             plot.y_range(),
             Stroke::new(1.0, Color32::from_white_alpha(30)),
         );
-        // Centred over its line, but kept inside the graph near the edges.
+        // Centred over its line, but kept inside the graph near the edges
         let galley = painter.layout_no_wrap(
             format!("{name} {}", fmt_minutes(pts[i].0)),
             label_font.clone(),
@@ -1243,7 +1267,7 @@ fn graph(
         );
     }
 
-    // Now marker.
+    // Now marker
     let (now_k, _) = temp_at(cfg, times, now_min);
     let nx = x_of(now_min);
     painter.vline(
@@ -1254,7 +1278,7 @@ fn graph(
     painter.circle_filled(pos2(nx, y_of(now_k)), 3.5, Color32::from_rgb(255, 220, 120));
 
     // "now HH:MM" tag at the foot of the line, over the hour labels (which it
-    // covers, so the two never clash), kept inside the graph's edges.
+    // covers, so the two never clash), kept inside the graph's edges
     let amber = Color32::from_rgb(255, 220, 120);
     let galley = painter.layout_no_wrap(
         format!("now {}", fmt_minutes(now_min)),
@@ -1268,7 +1292,6 @@ fn graph(
     painter.rect_filled(tag, CornerRadius::same(4), amber);
     painter.galley(tag.min + vec2(5.0, 2.0), galley, Color32::from_gray(20));
 
-    // Handles.
     for (i, &(m, k)) in pts.iter().enumerate() {
         let c = pos2(x_of(m), y_of(k));
         let hot = active == Some(Grab::Point(i));
@@ -1281,7 +1304,7 @@ fn graph(
         );
     }
 
-    // Mouse-over guide line and read-out.
+    // Mouse-over guide line and read-out
     if let Some(p) = pointer {
         let (text, gx) = match active {
             Some(Grab::Point(i)) => {
@@ -1319,7 +1342,7 @@ fn graph(
             painter.circle_filled(pos2(gx, gy), 4.0, Color32::WHITE);
         }
 
-        // Read-out box, kept inside the graph.
+        // Read-out box, kept inside the graph
         let galley = painter.layout_no_wrap(text, FontId::proportional(12.0), Color32::WHITE);
         let size = galley.size() + vec2(12.0, 6.0);
         let mut x0 = gx + 8.0;
@@ -1335,8 +1358,8 @@ fn graph(
     preview
 }
 
-/// One row: swatch, name, slider, description. Returns the value while
-/// the slider is being dragged, for previewing.
+/// One row: swatch, name, slider, description; returns the value while
+/// the slider is being dragged, for previewing
 fn temp_row(ui: &mut Ui, name: &str, value: &mut u32, min: u32) -> Option<u32> {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
     ui.painter()
@@ -1379,8 +1402,8 @@ fn time_edit(ui: &mut Ui, t: &mut ClockTime) {
     t.0 = m.round() as u16;
 }
 
-/// US ZIP code box. Typing a known five-digit code fills in the latitude
-/// and longitude next to it.
+/// US ZIP code box; typing a known five-digit code fills in the latitude
+/// and longitude next to it
 fn zip_edit(ui: &mut Ui, cfg: &mut Config) {
     let resp = ui.add(
         egui::TextEdit::singleline(&mut cfg.zip_code)
@@ -1400,9 +1423,9 @@ fn zip_edit(ui: &mut Ui, cfg: &mut Config) {
     resp.on_hover_text("US ZIP code; fills in latitude and longitude");
 }
 
-/// Latitude or longitude box. Exactly 0 (the "not set" default) shows just
+/// Latitude or longitude box; exactly 0 (the "not set" default) shows just
 /// the label, but is still 0 underneath and can be dragged or typed over as
-/// usual.
+/// usual
 fn coordinate_edit(ui: &mut Ui, value: &mut f64, limit: f64, prefix: &str) {
     ui.add(
         egui::DragValue::new(value)
@@ -1421,7 +1444,7 @@ fn fmt_coordinate(v: f64) -> String {
     if v == 0.0 {
         return String::new();
     }
-    // Up to 3 decimals, without trailing zeros.
+    // Up to 3 decimals, without trailing zeros
     let s = format!("{v:.3}");
     s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
@@ -1448,9 +1471,8 @@ fn schedule_controls(ui: &mut Ui, cfg: &mut Config, times: &Times) {
             });
             ui.end_row();
 
-            // Grid cells are vertically centred, so make the label cell as
-            // tall as the controls beside it (as measured last frame) and
-            // lay it out from the top.
+            // Grid cells are vertically centred; match the height of the
+            // controls (from last frame) and lay out from the top
             let block_id = ui.scope_id().with("sunset_block_height");
             let block_h: f32 = ui.data(|d| d.get_temp(block_id)).unwrap_or(0.0);
             ui.allocate_ui_with_layout(
@@ -1500,8 +1522,8 @@ fn schedule_controls(ui: &mut Ui, cfg: &mut Config, times: &Times) {
                         minutes_edit(ui, &mut cfg.sunset_lead_min);
                         ui.label(RichText::new("before the sun sets").weak());
                     });
-                    // (Only a real location without a sunset, e.g. polar
-                    // night, gets a note; an unset one just shows empty boxes.)
+                    // Only a real location without a sunset (eg polar night) gets a
+                    // note; an unset one just shows empty boxes
                     if times.real_sunset.is_none() && cfg.location_set() {
                         ui.label(
                             RichText::new(
@@ -1548,19 +1570,19 @@ mod tests {
         Times::for_date(cfg, chrono::NaiveDate::from_ymd_opt(2026, 6, 1).unwrap())
     }
 
-    /// Height of the header when laid out headlessly.
+    /// Height of the header when laid out headlessly
     fn header_height(control: &Control) -> f32 {
         let ctx = egui::Context::default();
         let mut height = 0.0;
         let now = Local::now();
-        // Two passes: the first loads fonts.
+        // Two passes: the first loads fonts
         for _ in 0..2 {
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
                 let mut cfg = Config::default();
                 let r = ui.scope(|ui| header(ui, &mut cfg, &mut true, control, now));
                 height = r.response.rect.height();
             });
-            // No renderer here, so discard the font texture uploads.
+            // No renderer here, so discard the font texture uploads
             out.textures_delta.clear();
         }
         height
@@ -1591,9 +1613,116 @@ mod tests {
         assert_eq!(px(0, 0)[3], 0, "corners are transparent");
     }
 
+    /// Drive the graph headlessly with a sequence of pointer events, one
+    /// frame each; returns the settings afterwards and the graph's rect
+    fn drag_on_graph(cfg: &mut Config, frames: &[Vec<egui::Event>]) -> Rect {
+        let ctx = egui::Context::default();
+        let t = times(cfg);
+        let (mut grab, mut origin, mut rect) = (None, 0.0, Rect::NOTHING);
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(700.0, 400.0));
+        // Two frames to load fonts and lay out, then the events
+        let mut all: Vec<Vec<egui::Event>> = vec![vec![], vec![]];
+        all.extend_from_slice(frames);
+        for events in all {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let top = ui.max_rect().min;
+                graph(ui, cfg, &t, 12.0 * 60.0, &mut grab, &mut origin);
+                rect = Rect::from_min_size(top, vec2(ui.min_rect().width(), 210.0));
+            });
+            out.textures_delta.clear();
+        }
+        rect
+    }
+
+    fn press(p: Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos: p,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        }
+    }
+
+    /// Screen position of minute `m` / temperature `k` in a graph at `rect`
+    /// (mirrors the mapping in `graph`)
+    fn graph_pos(rect: Rect, cfg: &Config, m: f64, k: u32) -> Pos2 {
+        let plot = Rect::from_min_max(rect.min + vec2(12.0, 24.0), rect.max - vec2(12.0, 22.0));
+        let origin = (((cfg.wake_time.minutes() - 60.0) / 60.0).floor() * 60.0).rem_euclid(1440.0);
+        let x = plot.left() + (((m - origin).rem_euclid(1440.0)) / 1440.0) as f32 * plot.width();
+        pos2(x, plot.bottom() - temp_frac(k) * plot.height())
+    }
+
+    #[test]
+    fn dragging_a_dot_starts_where_the_button_went_down() {
+        let mut cfg = Config::default(); // sunset dot at 19:00, daytime 6500 K
+        let rect = drag_on_graph(&mut cfg.clone(), &[]);
+        let dot = graph_pos(rect, &cfg, 19.0 * 60.0, cfg.day_temp);
+        // Press 12 points off the dot (inside the hit radius), then move
+        // right by about an hour's width in steps
+        let start = dot + vec2(-8.0, 9.0);
+        let hour = (rect.width() - 24.0) / 24.0;
+        let mut frames = vec![
+            vec![egui::Event::PointerMoved(start)],
+            vec![press(start, true)],
+        ];
+        for step in 1..=4 {
+            frames.push(vec![egui::Event::PointerMoved(
+                start + vec2(hour * step as f32 / 4.0, 0.0),
+            )]);
+        }
+        frames.push(vec![press(start + vec2(hour, 0.0), false)]);
+        drag_on_graph(&mut cfg, &frames);
+        let moved = cfg.sunset_time.minutes() - 19.0 * 60.0;
+        assert!(
+            (50.0..=70.0).contains(&moved),
+            "sunset moved {moved} min, expected about 60"
+        );
+    }
+
+    #[test]
+    fn clicking_a_dot_without_moving_changes_nothing() {
+        let mut cfg = Config::default();
+        let before = cfg.clone();
+        let rect = drag_on_graph(&mut cfg.clone(), &[]);
+        let dot = graph_pos(rect, &cfg, 19.0 * 60.0, cfg.day_temp) + vec2(6.0, 6.0);
+        drag_on_graph(
+            &mut cfg,
+            &[
+                vec![egui::Event::PointerMoved(dot)],
+                vec![press(dot, true)],
+                vec![press(dot, false)],
+            ],
+        );
+        assert_eq!(cfg, before);
+    }
+
+    #[test]
+    fn pressing_empty_space_never_moves_a_dot() {
+        let mut cfg = Config::default();
+        let before = cfg.clone();
+        let rect = drag_on_graph(&mut cfg.clone(), &[]);
+        // Mid-afternoon, low down: far from any dot or flat section
+        let p = graph_pos(rect, &cfg, 15.0 * 60.0, 1500);
+        drag_on_graph(
+            &mut cfg,
+            &[
+                vec![egui::Event::PointerMoved(p)],
+                vec![press(p, true)],
+                vec![egui::Event::PointerMoved(p + vec2(40.0, -30.0))],
+                vec![press(p + vec2(40.0, -30.0), false)],
+            ],
+        );
+        assert_eq!(cfg, before);
+    }
+
     #[test]
     fn header_measures_its_natural_width() {
-        // Measured the way the window fits itself: in a huge invisible area.
+        // Measured the way the window fits itself: in a huge invisible area
         let ctx = egui::Context::default();
         let mut width = 0.0;
         for _ in 0..2 {
@@ -1661,24 +1790,24 @@ mod tests {
 
     #[test]
     fn points_stay_between_their_neighbours() {
-        // Graph starts at 06:00. Points: wake 07:00, day 07:30, sunset 19:00,
-        // evening 19:50, wind-down 21:30, bedtime 23:00.
+        // Graph starts at 06:00; points: wake 07:00, day 07:30, sunset 19:00,
+        // evening 19:50, wind-down 21:30, bedtime 23:00
         let origin = 6.0 * 60.0;
         let pts: Vec<(f64, u32)> = [7.0, 7.5, 19.0, 19.0 + 50.0 / 60.0, 21.5, 23.0]
             .iter()
             .map(|h| (h * 60.0, 3000))
             .collect();
         let h = |x: f64| x * 60.0;
-        // Sunset dragged past evening stops at evening; before day stops at day.
+        // Sunset dragged past evening stops at evening; before day stops at day
         assert_eq!(clamp_between_neighbours(2, h(22.0), &pts, origin), pts[3].0);
         assert_eq!(clamp_between_neighbours(2, h(6.5), &pts, origin), pts[1].0);
-        // Within range is untouched.
+        // Within range is untouched
         assert_eq!(clamp_between_neighbours(2, h(18.0), &pts, origin), h(18.0));
         // Bedtime can't go left of wind-down, but can go past midnight up to
-        // the right edge (05:55, just before the graph wraps).
+        // the right edge (05:55, just before the graph wraps)
         assert_eq!(clamp_between_neighbours(5, h(8.0), &pts, origin), pts[4].0);
         assert_eq!(clamp_between_neighbours(5, h(2.0), &pts, origin), h(2.0));
-        // Wake can't go right of day.
+        // Wake can't go right of day
         assert_eq!(clamp_between_neighbours(0, h(12.0), &pts, origin), pts[1].0);
     }
 
@@ -1706,7 +1835,7 @@ mod tests {
             (cfg.sunset_time, cfg.day_temp),
             (ClockTime::hm(20, 0), 6000)
         );
-        // The three evening points move independently of each other.
+        // The three evening points move independently of each other
         apply_drag(&mut cfg, &t, Grab::Point(3), 19.0 * 60.0 + 40.0, 3500);
         apply_drag(&mut cfg, &t, Grab::Point(4), 21.0 * 60.0, 3000);
         apply_drag(&mut cfg, &t, Grab::Point(5), 60.0, 1500);
@@ -1716,7 +1845,7 @@ mod tests {
             (ClockTime::hm(21, 0), 3000)
         );
         assert_eq!((cfg.bedtime, cfg.bedtime_temp), (ClockTime::hm(1, 0), 1500));
-        // Dragging a fade end before its start clamps to zero, not 360.
+        // Dragging a fade end before its start clamps to zero, not 360
         apply_drag(&mut cfg, &t, Grab::Point(1), 6.0 * 60.0, 6500);
         assert_eq!(cfg.wake_fade_min, 0);
     }

@@ -1,4 +1,4 @@
-//! Turns the settings into a colour temperature for any time of day.
+//! Turns the settings into a colour temperature for any time of day
 //!
 //! The day is laid out starting from wake time:
 //!
@@ -8,7 +8,7 @@
 //! ```
 //!
 //! Each named point has its own time and colour; between them the colour
-//! fades evenly (in mireds).
+//! fades evenly (in mireds)
 
 use chrono::{DateTime, Local, Timelike};
 
@@ -18,18 +18,17 @@ use crate::sun;
 
 const DAY: f64 = 1440.0;
 
-/// Resolved times of day (minutes after midnight) for one date.
+/// Resolved times of day (minutes after midnight) for one date
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Times {
     pub wake: f64,
     /// When the sunset fade starts (with a location, this is the real
-    /// sunset minus `sunset_lead_min`).
+    /// sunset minus `sunset_lead_min`)
     pub sunset: f64,
-    /// The sun's actual setting time, when known from the location.
+    /// The sun's actual setting time, when known from the location
     pub real_sunset: Option<f64>,
     pub wind_down: f64,
     pub bedtime: f64,
-    /// True if sunset came from the location rather than the fixed time.
     pub sunset_from_location: bool,
 }
 
@@ -39,7 +38,7 @@ impl Times {
             SunsetMode::Location if cfg.location_set() => {
                 sun::sunrise_sunset(date, cfg.latitude, cfg.longitude).map(|(_, s)| s)
             }
-            // No location yet, or fixed mode: use the fixed time.
+            // No location yet, or fixed mode: use the fixed time
             _ => None,
         };
         let sunset = match located {
@@ -81,26 +80,26 @@ impl Phase {
 }
 
 /// The six corners of the daily curve, as minutes after midnight
-/// (0..1440). Between them the colour is either flat or fading.
+/// (0..1440); between them the colour is either flat or fading
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Breakpoints {
-    /// Wake time: start fading from bedtime colour to daytime colour.
+    /// Wake time: start fading from bedtime colour to daytime colour
     pub wake: f64,
-    /// End of the morning fade.
+    /// End of the morning fade
     pub day_start: f64,
-    /// Sunset: start fading to the sunset colour.
+    /// Sunset: start fading to the sunset colour
     pub sunset_start: f64,
-    /// Sunset colour reached; start fading to the wind-down colour.
+    /// Sunset colour reached; start fading to the wind-down colour
     pub evening: f64,
-    /// Wind-down colour reached; start fading to the bedtime colour.
+    /// Wind-down colour reached; start fading to the bedtime colour
     pub wind_down: f64,
-    /// Bedtime colour reached.
+    /// Bedtime colour reached
     pub bedtime: f64,
 }
 
 /// Breakpoints measured in minutes since wake time, kept in order even if
-/// the settings are odd (e.g. a bedtime before sunset): each point is no
-/// earlier than the one before it.
+/// the settings are odd (eg a bedtime before sunset): each point is no
+/// earlier than the one before it
 fn relative_breakpoints(cfg: &Config, times: &Times) -> [f64; 6] {
     let rel = |m: f64| (m - times.wake).rem_euclid(DAY);
     let day_start = (cfg.wake_fade_min as f64).min(DAY);
@@ -124,7 +123,7 @@ pub fn breakpoints(cfg: &Config, times: &Times) -> Breakpoints {
     }
 }
 
-/// Colour temperature and phase at `minute` (0..1440) of the day.
+/// Colour temperature and phase at `minute` (0..1440) of the day
 pub fn temp_at(cfg: &Config, times: &Times, minute: f64) -> (u32, Phase) {
     let x = (minute - times.wake).rem_euclid(DAY);
     let [_, day_start, sunset_start, evening, wind_down, bedtime] =
@@ -158,7 +157,7 @@ pub fn temp_at(cfg: &Config, times: &Times, minute: f64) -> (u32, Phase) {
     }
 }
 
-/// Why the screen has the colour it has right now.
+/// Why the screen has the colour it has right now
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reason {
     Scheduled(Phase),
@@ -188,7 +187,6 @@ pub fn minute_of_day(now: &DateTime<Local>) -> f64 {
     now.hour() as f64 * 60.0 + now.minute() as f64 + now.second() as f64 / 60.0
 }
 
-/// The colour the screen should have at `now`.
 pub fn target(cfg: &Config, control: &Control, now: DateTime<Local>) -> Target {
     let unix = now.timestamp();
     let unix_f = unix as f64 + now.timestamp_subsec_millis() as f64 / 1000.0;
@@ -255,7 +253,7 @@ mod tests {
     fn evening_and_wind_down_points() {
         let cfg = Config::default();
         let t = times(&cfg);
-        // Each point is exactly its own colour…
+        // Each point is exactly its own colour,
         assert_eq!(
             temp_at(&cfg, &t, 19.0 * 60.0 + 50.0),
             (cfg.sunset_temp, Phase::Evening)
@@ -264,7 +262,7 @@ mod tests {
             temp_at(&cfg, &t, 21.5 * 60.0),
             (cfg.wind_down_temp, Phase::WindingDown)
         );
-        // …with straight fades in between.
+        // with straight fades in between
         let (k, p) = temp_at(&cfg, &t, 20.5 * 60.0);
         assert_eq!(p, Phase::Evening);
         assert!(k < cfg.sunset_temp && k > cfg.wind_down_temp);
@@ -318,7 +316,7 @@ mod tests {
     fn curve_is_continuous() {
         let cfg = Config::default();
         let t = times(&cfg);
-        // Compare in mireds, the unit fades are linear in.
+        // Compare in mireds, the unit fades are linear in
         let mired = |k: u32| 1e6 / k as f64;
         let mut prev = mired(temp_at(&cfg, &t, 0.0).0);
         for m in 1..1440 {

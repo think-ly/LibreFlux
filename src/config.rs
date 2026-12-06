@@ -1,6 +1,6 @@
 //! Persistent settings (`~/.config/libreflux/config.toml`) and the small
 //! runtime control file the tray, settings window and CLI use to talk to
-//! the background loop.
+//! the background loop
 
 use std::fmt;
 use std::fs;
@@ -12,7 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::colour::{MIN_TEMP, NEUTRAL_TEMP};
 
-/// A time of day, stored as minutes after midnight and written as "HH:MM".
+/// A time of day, stored as minutes after midnight and written as "HH:MM"
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct ClockTime(pub u16);
 
@@ -23,7 +23,7 @@ impl ClockTime {
     pub fn minutes(self) -> f64 {
         self.0 as f64
     }
-    /// Parse "19:30", "7:30 pm", "7pm" or "7:30a".
+    /// Parse "19:30", "7:30 pm", "7pm" or "7:30a"
     pub fn parse(s: &str) -> Option<Self> {
         let s = s.trim().to_ascii_lowercase();
         let (body, pm) = if let Some(b) = s.strip_suffix("pm").or(s.strip_suffix('p')) {
@@ -71,18 +71,18 @@ impl<'de> Deserialize<'de> for ClockTime {
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum SunsetMode {
-    /// Use `sunset_time`.
+    /// Use `sunset_time`
     #[default]
     Fixed,
-    /// Work sunset out from `latitude`/`longitude`.
+    /// Work sunset out from `latitude`/`longitude`
     Location,
 }
 
-/// How times are shown in the settings window.
+/// How times are shown in the settings window
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum TimeFormat {
-    /// Follow the desktop's clock setting, then the locale.
+    /// Follow the desktop's clock setting, then the locale
     #[default]
     Auto,
     #[serde(rename = "12h")]
@@ -94,46 +94,39 @@ pub enum TimeFormat {
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct Config {
-    /// Master switch. When off, the screen is left neutral.
+    /// Master switch; when off, the screen is left neutral
     pub enabled: bool,
 
-    /// Colour during the day (kelvin).
+    // Colour temperatures, in kelvin
     pub day_temp: u32,
-    /// Colour reached after sunset (kelvin).
     pub sunset_temp: u32,
-    /// Colour reached while winding down, before bedtime (kelvin).
     pub wind_down_temp: u32,
-    /// Warmest colour, reached at bedtime (kelvin).
+    /// The warmest of the four
     pub bedtime_temp: u32,
 
     pub wake_time: ClockTime,
-    /// When the wind-down colour is reached.
     pub wind_down_time: ClockTime,
-    /// When the bedtime colour is reached.
     pub bedtime: ClockTime,
 
     pub sunset_mode: SunsetMode,
     pub sunset_time: ClockTime,
     pub latitude: f64,
     pub longitude: f64,
-    /// US ZIP code the latitude/longitude were filled in from, if any.
+    /// US ZIP code the latitude/longitude were filled in from, if any
     pub zip_code: String,
 
     /// Minutes from sunset until the sunset colour is reached (the
-    /// "Evening" point on the graph).
+    /// "Evening" point on the graph)
     pub sunset_fade_min: u16,
     /// With a location, start the sunset fade this many minutes before
-    /// the sun actually sets.
+    /// the sun actually sets
     pub sunset_lead_min: u16,
-    /// Minutes to fade back to day colour, starting at wake time.
     pub wake_fade_min: u16,
 
-    /// 12- or 24-hour times in the settings window.
     pub time_format: TimeFormat,
 
-    /// Keep the settings window above other windows ("Keep on top").
+    /// Keep the settings window above other windows ("Keep on top")
     pub always_on_top: bool,
-    /// Close the settings window when focus moves elsewhere, like f.lux.
     pub auto_hide: bool,
 }
 
@@ -164,7 +157,7 @@ impl Default for Config {
 }
 
 impl Config {
-    /// Clamp values into ranges the rest of the program can rely on.
+    /// Clamp values into ranges the rest of the program can rely on
     pub fn sanitised(mut self) -> Self {
         let t = |v: u32| v.clamp(MIN_TEMP, NEUTRAL_TEMP);
         self.day_temp = t(self.day_temp);
@@ -183,7 +176,7 @@ impl Config {
         self
     }
 
-    /// Latitude and longitude of 0, 0 mean "no location entered yet".
+    /// Latitude and longitude of 0, 0 mean "no location entered yet"
     pub fn location_set(&self) -> bool {
         self.latitude != 0.0 || self.longitude != 0.0
     }
@@ -195,7 +188,7 @@ impl Config {
             .join("config.toml")
     }
 
-    /// Load the config, falling back to defaults if it is missing or invalid.
+    /// Load the config, falling back to defaults if it is missing or invalid
     pub fn load() -> Self {
         match fs::read_to_string(Self::path()) {
             Ok(s) => match toml::from_str::<Config>(&s) {
@@ -215,14 +208,13 @@ impl Config {
     }
 }
 
-/// Runtime overrides, kept in `$XDG_RUNTIME_DIR` so they vanish at logout.
+/// Runtime overrides, kept in `$XDG_RUNTIME_DIR` so they vanish at logout
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
 #[serde(default)]
 pub struct Control {
-    /// Unix time until which the schedule is paused (screen neutral).
-    /// `i64::MAX` means "until resumed".
+    /// Unix time until which the schedule is paused (screen neutral)
+    /// `i64::MAX` means "until resumed"
     pub paused_until: Option<i64>,
-    /// A temporary preview colour from the settings window.
     pub preview: Option<Preview>,
 }
 
@@ -230,7 +222,7 @@ pub struct Control {
 pub struct Preview {
     pub temp: u32,
     /// Unix time (seconds, fractional) after which the preview is ignored,
-    /// so a crashed settings window can't leave it stuck.
+    /// so a crashed settings window can't leave it stuck
     pub expires: f64,
 }
 
@@ -251,7 +243,6 @@ impl Control {
         write_atomic(&Self::path(), body.as_bytes())
     }
 
-    /// Load, change and save in one go.
     pub fn update(f: impl FnOnce(&mut Control)) -> io::Result<()> {
         let mut c = Self::load();
         f(&mut c);
@@ -285,7 +276,7 @@ pub fn modified(path: &Path) -> Option<SystemTime> {
     fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
-/// Write via a temporary file and rename, so readers never see half a file.
+/// Write via a temporary file and rename, so readers never see half a file
 pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;

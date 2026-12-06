@@ -1,0 +1,58 @@
+id: io.github.think_ly.LibreFlux
+runtime: org.gnome.Platform
+runtime-version: '49'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: libreflux
+
+finish-args:
+  # The settings window runs under X11 so it can keep itself on top and open
+  # next to the tray (Wayland doesn't allow either)
+  - --socket=x11
+  - --share=ipc
+  - --device=dri
+  # Tray icon
+  - --talk-name=org.kde.StatusNotifierWatcher
+  # GNOME Night Light: write the host's Night Light settings through dconf
+  - --filesystem=xdg-run/dconf
+  - --filesystem=~/.config/dconf:ro
+  - --talk-name=ca.desrt.dconf
+  - --env=DCONF_USER_CONFIG_DIR=.config/dconf
+  # KDE Night Light: kwinrc, and KWin's reload and preview calls
+  - --filesystem=xdg-config/kwinrc
+  - --talk-name=org.kde.KWin
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/libreflux/cargo
+
+modules:
+  - name: night-light-schema
+    buildsystem: simple
+    build-commands:
+      - install -Dm644 org.gnome.settings-daemon.plugins.color.gschema.xml -t /app/share/glib-2.0/schemas
+      - glib-compile-schemas /app/share/glib-2.0/schemas
+    sources:
+      - type: file
+        path: ../common/org.gnome.settings-daemon.plugins.color.gschema.xml
+
+  - name: libreflux
+    buildsystem: simple
+    build-commands:
+      - cargo --offline build --release --locked
+      - install -Dm755 target/release/libreflux -t /app/bin
+      - install -Dm644 assets/io.github.think_ly.LibreFlux.desktop -t /app/share/applications
+      - install -Dm644 assets/io.github.think_ly.LibreFlux.svg -t /app/share/icons/hicolor/scalable/apps
+      - install -Dm644 assets/io.github.think_ly.LibreFlux.metainfo.xml -t /app/share/metainfo
+    sources:
+      # For Flathub, replace with a git source pinned to a release tag:
+      #   - type: git
+      #     url: https://github.com/think-ly/LibreFlux.git
+      #     tag: v0.0.1
+      #     commit: <full commit hash>
+      - type: dir
+        path: ../..
+      # Generated with flatpak-cargo-generator (see packaging notes)
+      - cargo-sources.json

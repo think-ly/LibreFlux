@@ -5,6 +5,6 @@ GenericName=Screen Colour Scheduler
 Comment=Warm up your screen in the evening, f.lux style
 Exec=libreflux settings
 Icon=io.github.think_ly.LibreFlux
-Categories=Utility;Settings;
+Categories=Settings;DesktopSettings;
 Keywords=night;light;flux;blue;red;warm;temperature;
 StartupWMClass=io.github.think_ly.LibreFlux

@@ -54,6 +54,23 @@ To also delete your LibreFlux settings:
 rm -rf ~/.config/libreflux ~/.local/state/libreflux
 ```
 
+## NixOS
+
+The repository is a Nix flake. To try it:
+
+```sh
+nix run github:think-ly/LibreFlux
+```
+
+To install it, add the flake to your system or Home Manager configuration and
+include `inputs.libreflux.packages.${pkgs.system}.default` in your packages.
+
+The AppImage also works on NixOS once AppImage support is turned on:
+
+```nix
+programs.appimage = { enable = true; binfmt = true; };
+```
+
 ## Features
 
 - Four colours: **daytime**, **sunset**, **wind-down** and **bedtime**. Bedtime is the warmest it gets.

@@ -1,12 +1,10 @@
-//! Colour-temperature helpers.
-
-/// Warmest temperature GNOME Night Light accepts.
+/// Warmest temperature GNOME Night Light accepts
 pub const MIN_TEMP: u32 = 1000;
-/// Neutral white: at or above this, no tint is applied.
+/// Neutral white: at or above this, no tint is applied
 pub const NEUTRAL_TEMP: u32 = 6500;
 
 /// Approximate sRGB colour of a black-body radiator at `kelvin`
-/// (Tanner Helland's curve fit). Good enough for swatches and graphs.
+/// (Tanner Helland's curve fit); good enough for swatches and graphs
 pub fn kelvin_to_rgb(kelvin: u32) -> [u8; 3] {
     let t = kelvin.clamp(1000, 40000) as f64 / 100.0;
     let r = if t <= 66.0 {
@@ -34,7 +32,7 @@ fn clamp_u8(v: f64) -> u8 {
 }
 
 /// Interpolate between two temperatures in mired space (1e6 / K), which is
-/// much closer to how the eye perceives the change than linear kelvin.
+/// much closer to how the eye perceives the change than linear kelvin
 pub fn lerp_temp(a: u32, b: u32, t: f64) -> u32 {
     let t = t.clamp(0.0, 1.0);
     let ma = 1e6 / a.max(1) as f64;
@@ -42,7 +40,7 @@ pub fn lerp_temp(a: u32, b: u32, t: f64) -> u32 {
     (1e6 / (ma + (mb - ma) * t)).round() as u32
 }
 
-/// A familiar light source close to `kelvin`, for slider labels.
+/// A familiar light source close to `kelvin`, for slider labels
 pub fn describe(kelvin: u32) -> &'static str {
     match kelvin {
         0..=1499 => "ember",

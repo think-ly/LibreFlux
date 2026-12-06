@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The GNOME Night Light settings LibreFlux uses, for sandboxed builds (Flatpak,
+  Snap) that can't see the host's copy of this schema; names, types and path
+  match gnome-settings-daemon, so values go to the host's own settings
+-->
+<schemalist>
+  <schema id="org.gnome.settings-daemon.plugins.color" path="/org/gnome/settings-daemon/plugins/color/">
+    <key name="night-light-enabled" type="b">
+      <default>false</default>
+    </key>
+    <key name="night-light-temperature" type="u">
+      <default>2700</default>
+    </key>
+    <key name="night-light-schedule-automatic" type="b">
+      <default>true</default>
+    </key>
+    <key name="night-light-schedule-from" type="d">
+      <default>20.0</default>
+    </key>
+    <key name="night-light-schedule-to" type="d">
+      <default>6.0</default>
+    </key>
+  </schema>
+</schemalist>

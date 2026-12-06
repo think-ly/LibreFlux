@@ -1,5 +1,5 @@
 //! The background service: a tray icon plus the loop that keeps the screen
-//! at the scheduled colour.
+//! at the scheduled colour
 
 use std::fs::{self, File};
 use std::io;
@@ -18,11 +18,11 @@ use crate::colour::{NEUTRAL_TEMP, kelvin_to_rgb};
 use crate::config::{Config, Control, modified, runtime_dir};
 use crate::schedule::{self, Reason, Target};
 
-/// How often the loop wakes up. Short, so previews from the settings window
-/// feel live; each tick only stats two small files.
+/// How often the loop wakes up; short, so previews from the settings window
+/// feel live; each tick only stats two small files
 const TICK: Duration = Duration::from_millis(150);
 /// Re-assert the colour this often even if nothing changed, in case
-/// something else (e.g. GNOME Settings) touched Night Light.
+/// something else (eg GNOME Settings) touched Night Light
 const REASSERT: Duration = Duration::from_secs(60);
 
 struct FluxTray {
@@ -71,7 +71,7 @@ impl ksni::Tray for FluxTray {
             }
             .into(),
             StandardItem {
-                label: "Open LibreFlux…".into(),
+                label: "Open LibreFlux".into(),
                 activate: Box::new(|t: &mut Self| open_settings(&t.settings)),
                 ..Default::default()
             }
@@ -148,8 +148,8 @@ pub fn status_line(t: &Target) -> String {
     }
 }
 
-/// Run the tray and the colour loop until Quit. Returns an error if another
-/// instance is already running or no supported night light is available.
+/// Run the tray and the colour loop until Quit; returns an error if another
+/// instance is already running or no supported night light is available
 pub fn run() -> io::Result<()> {
     let _lock = single_instance_lock()?;
     let mut backend = backend::detect()?;
@@ -168,9 +168,10 @@ pub fn run() -> io::Result<()> {
         settings: settings.clone(),
         quit: quit.clone(),
     };
-    // The tray is optional: without an SNI host (e.g. GNOME without the
-    // AppIndicator extension) the schedule still runs.
-    let handle = match tray.spawn() {
+    // The tray is optional; the schedule runs without it; Flatpak doesn't
+    // allow owning the usual StatusNotifierItem bus name
+    let in_flatpak = crate::desktop::packaging() == crate::desktop::Packaging::Flatpak;
+    let handle = match tray.disable_dbus_name(in_flatpak).spawn() {
         Ok(h) => Some(h),
         Err(e) => {
             eprintln!("libreflux: no system tray available ({e}); running without an icon");
@@ -184,10 +185,10 @@ pub fn run() -> io::Result<()> {
     let mut last_apply = Instant::now() - REASSERT;
     let mut last_err: Option<String> = None;
 
-    // What the tray currently shows, to avoid needless D-Bus updates.
+    // What the tray currently shows, to avoid needless D-Bus updates
     let mut shown = (target.temp / 50, target.reason, cfg.enabled, false);
 
-    // Quit requests from the settings window's Quit button.
+    // Quit requests from the settings window's Quit button
     let quit_seen = crate::gui::quit_marker();
 
     while !quit.load(Ordering::SeqCst) && !SIGNALLED.load(Ordering::SeqCst) {
@@ -249,7 +250,7 @@ pub fn run() -> io::Result<()> {
         std::thread::sleep(TICK);
     }
 
-    // Close the settings window too, whoever opened it.
+    // Close the settings window too, whoever opened it
     report(crate::gui::request_close());
     if let Some(child) = settings.lock().unwrap().as_mut() {
         let _ = child.kill();
@@ -260,7 +261,6 @@ pub fn run() -> io::Result<()> {
     backend.restore()
 }
 
-/// Hold an exclusive lock for the life of the process.
 fn single_instance_lock() -> io::Result<File> {
     let dir = runtime_dir();
     fs::create_dir_all(&dir)?;
@@ -272,22 +272,22 @@ fn single_instance_lock() -> io::Result<File> {
 }
 
 /// Start the background service (tray icon + colour loop) if it isn't
-/// running, e.g. when the settings window is opened from the app grid after
-/// the user chose Quit. The service outlives whoever started it.
+/// running, eg when the settings window is opened from the app grid after
+/// the user chose Quit; the service outlives whoever started it
 pub fn ensure_running() {
-    // If we can take the lock, nothing holds it: the service isn't running.
+    // The lock is free only if the service isn't running
     match single_instance_lock() {
         Ok(lock) => drop(lock),
         Err(_) => return,
     }
     let exe = crate::desktop::self_path();
     use std::os::unix::process::CommandExt;
-    // "run" explicitly: a bare AppImage launch opens the window instead.
+    // "run" explicitly: a bare AppImage launch opens the window instead
     let spawned = Command::new(exe)
         .arg("run")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        // Its own process group, so closing the window doesn't take it along.
+        // Its own process group, so closing the window doesn't take it along
         .process_group(0)
         .spawn();
     if let Err(e) = spawned {
@@ -317,14 +317,14 @@ fn spawn_settings() -> Option<Child> {
 }
 
 /// Open the settings window, or if it's already open (ours or launched some
-/// other way), centre it on the screen with the pointer and bring it forward.
+/// other way), centre it on the screen with the pointer and bring it forward
 fn open_settings(settings: &Mutex<Option<Child>>) {
     let mut slot = settings.lock().unwrap();
     if settings_running(&mut slot) {
         report(crate::gui::request_raise());
     } else {
-        // If a window launched elsewhere (e.g. the app grid) is open, this
-        // new process just forwards the request to it and exits.
+        // If a window launched elsewhere (eg the app grid) is open, this
+        // new process just forwards the request to it and exits
         *slot = spawn_settings();
     }
 }
@@ -363,7 +363,7 @@ pub fn resume() -> io::Result<()> {
     Control::update(|c| c.paused_until = None)
 }
 
-/// Pause if running, resume if paused (for a keyboard shortcut).
+/// Pause if running, resume if paused (for a keyboard shortcut)
 pub fn toggle_pause() -> io::Result<bool> {
     let paused = Control::load().is_paused(Local::now().timestamp());
     if paused {
@@ -381,7 +381,7 @@ fn report(r: io::Result<()>) {
 }
 
 /// Draw a round "sun" in the current screen colour, with a darker rim so it
-/// shows on light and dark panels. When no tint is active, draw a pale ring.
+/// shows on light and dark panels; when no tint is active, draw a pale ring
 fn sun_icon(size: i32, temp: u32, hollow: bool) -> Icon {
     let fill = kelvin_to_rgb(temp);
     let rim = if hollow {
@@ -431,7 +431,7 @@ fn install_signal_handlers() {
     const SIGINT: i32 = 2;
     const SIGTERM: i32 = 15;
     for sig in [SIGINT, SIGTERM] {
-        // SAFETY: `on_signal` only stores to an atomic, which is signal-safe.
+        // SAFETY: `on_signal` only stores to an atomic, which is signal-safe
         unsafe {
             signal(sig, on_signal);
         }

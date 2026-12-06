@@ -1,4 +1,4 @@
-//! LibreFlux: a f.lux-style colour temperature scheduler for GNOME and KDE Night Light.
+//! LibreFlux: a f.lux-style colour temperature scheduler for GNOME and KDE Night Light
 
 mod backend;
 mod colour;
@@ -17,7 +17,7 @@ use std::process::ExitCode;
 use chrono::Local;
 
 /// The app's ID: the launcher entry and icon are named after it, and the
-/// settings window reports it so the desktop can match the two.
+/// settings window reports it so the desktop can match the two
 pub const APP_ID: &str = "io.github.think_ly.LibreFlux";
 
 const USAGE: &str = "\

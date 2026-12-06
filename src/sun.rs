@@ -1,13 +1,13 @@
 //! Sunrise/sunset times from latitude and longitude, using the standard
-//! "sunrise equation" (accurate to about a minute, which is plenty here).
+//! "sunrise equation" (accurate to about a minute, which is plenty here)
 
 use chrono::{DateTime, Local, NaiveDate, Timelike, Utc};
 
 const J2000: f64 = 2_451_545.0;
 const UNIX_EPOCH_JD: f64 = 2_440_587.5;
 
-/// Sunrise and sunset for `date` as local minutes after midnight.
-/// Returns `None` during polar day or polar night.
+/// Sunrise and sunset for `date` as local minutes after midnight
+/// Returns `None` during polar day or polar night
 pub fn sunrise_sunset(date: NaiveDate, lat: f64, lon: f64) -> Option<(f64, f64)> {
     let epoch = NaiveDate::from_ymd_opt(2000, 1, 1)?;
     let n = (date - epoch).num_days() as f64;

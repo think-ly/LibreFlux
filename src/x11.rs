@@ -1,10 +1,9 @@
 //! A little X11 help for the settings window, which runs under X11
 //! (XWayland on Wayland desktops) so that "keep on top" and placing the
-//! window work the same on GNOME and KDE.
+//! window work the same on GNOME and KDE
 //!
-//! The desktop's own "Always on Top" menu item and our checkbox both use the
-//! standard `_NET_WM_STATE_ABOVE` window state, so reading it back keeps the
-//! two in sync.
+//! Keep on top uses `_NET_WM_STATE_ABOVE`, the same state as the desktop's
+//! "Always on Top" menu item, so the two stay in sync
 
 use std::time::{Duration, Instant};
 
@@ -20,7 +19,7 @@ use x11rb::wrapper::ConnectionExt as _;
 
 use crate::panel::Corner;
 
-/// A rectangle in X pixels (a monitor, or the usable part of one).
+/// A rectangle in X pixels (a monitor, or the usable part of one)
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Monitor {
     pub x: i32,
@@ -30,7 +29,7 @@ pub struct Monitor {
 }
 
 /// Where a window of `w`×`h` pixels (frame included) goes in `corner` of
-/// `area`, `gap` pixels in from its edges.
+/// `area`, `gap` pixels in from its edges
 pub fn corner_position(area: Monitor, w: f32, h: f32, gap: f32, corner: Corner) -> (f32, f32) {
     let x = if corner.is_left() {
         area.x as f32 + gap
@@ -45,7 +44,6 @@ pub fn corner_position(area: Monitor, w: f32, h: f32, gap: f32, corner: Corner) 
     (x.max(area.x as f32), y.max(area.y as f32))
 }
 
-/// A connection to the X server, for questions about the screen.
 pub struct Display {
     conn: RustConnection,
     root: Window,
@@ -81,7 +79,7 @@ impl Display {
     }
 
     /// The display scale apps get from X11 (`Xft.dpi` / 96), which is what
-    /// the settings window's points are measured in.
+    /// the settings window's points are measured in
     pub fn scale(&self) -> f32 {
         let resources = self
             .conn
@@ -104,7 +102,7 @@ impl Display {
             .map_or(1.0, |dpi| dpi / 96.0)
     }
 
-    /// The primary monitor (where GNOME's top bar and usually the tray are).
+    /// The primary monitor (where GNOME's top bar and usually the tray are)
     pub fn primary_monitor(&self) -> Option<Monitor> {
         let reply = self
             .conn
@@ -131,9 +129,9 @@ impl Display {
             .map(|(m, _)| *m)
     }
 
-    /// The part of `mon` not covered by panels or docks. Uses the
+    /// The part of `mon` not covered by panels or docks; uses the
     /// per-monitor work areas Mutter publishes (`_GTK_WORKAREAS_D0`), then
-    /// the desktop-wide `_NET_WORKAREA` (KWin, others), then the monitor.
+    /// the desktop-wide `_NET_WORKAREA` (KWin, others), then the monitor
     pub fn work_area(&self, mon: Monitor) -> Monitor {
         let to_rect = |c: &[u32]| Monitor {
             x: c[0] as i32,
@@ -168,7 +166,7 @@ impl Display {
     }
 
     /// Ask the window manager to publish the frame (title bar and borders)
-    /// it would give `window` (`_NET_REQUEST_FRAME_EXTENTS`).
+    /// it would give `window` (`_NET_REQUEST_FRAME_EXTENTS`)
     fn request_frame_extents(&self, window: Window) {
         let Some(atom) = self.atom("_NET_REQUEST_FRAME_EXTENTS") else {
             return;
@@ -186,7 +184,7 @@ impl Display {
 
     /// The frame (left, right, top, bottom, in pixels) the window manager
     /// gives normal windows, found by asking about a temporary window that's
-    /// never shown.
+    /// never shown
     pub fn typical_frame_extents(&self) -> Option<(u32, u32, u32, u32)> {
         let window = self.conn.generate_id().ok()?;
         self.conn
@@ -220,7 +218,6 @@ impl Display {
     }
 }
 
-/// X11 access for the settings window itself.
 pub struct X11 {
     display: Display,
     window: Window,
@@ -229,7 +226,7 @@ pub struct X11 {
 }
 
 impl X11 {
-    /// Connect for the given eframe window, if it's an X11 window.
+    /// Connect for the given eframe window, if it's an X11 window
     pub fn for_frame(frame: &eframe::Frame) -> Option<Self> {
         let window = match frame.window_handle().ok()?.as_raw() {
             RawWindowHandle::Xlib(h) => u32::try_from(h.window).ok()?,
@@ -237,9 +234,8 @@ impl X11 {
             _ => return None,
         };
         let display = Display::connect()?;
-        // winit leaves the instance half of WM_CLASS empty, which can stop
-        // the desktop matching the window to its launcher entry (and so
-        // showing a generic icon for it). Set both halves.
+        // winit leaves the WM_CLASS instance empty, which can stop the
+        // desktop matching the window to its launcher entry
         let class = format!("libreflux\0{}\0", crate::APP_ID);
         let _ = display.conn.change_property8(
             PropMode::REPLACE,
@@ -263,7 +259,6 @@ impl X11 {
         &self.display
     }
 
-    /// Whether the window manager currently keeps the window above others.
     pub fn always_on_top(&self) -> Option<bool> {
         let reply = self
             .display
@@ -279,7 +274,7 @@ impl X11 {
         )
     }
 
-    /// This window's frame (left, right, top, bottom) in pixels.
+    /// This window's frame (left, right, top, bottom) in pixels
     pub fn frame_extents(&self) -> Option<(u32, u32, u32, u32)> {
         self.display.frame_extents_of(self.window)
     }
@@ -321,7 +316,7 @@ mod tests {
             corner_position(area, 300.0, 200.0, 10.0, Corner::BottomLeft),
             (110.0, 640.0)
         );
-        // Bigger than the area: pinned to its top-left rather than off-screen.
+        // Bigger than the area: pinned to its top-left rather than off-screen
         assert_eq!(
             corner_position(area, 2000.0, 900.0, 10.0, Corner::BottomRight),
             (100.0, 50.0)

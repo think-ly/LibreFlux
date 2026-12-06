@@ -1,10 +1,10 @@
 //! Works out which screen corner the tray icon is most likely in, from the
-//! desktop's own settings, so the window can open next to it.
+//! desktop's own settings, so the window can open next to it
 //!
 //! - GNOME: the top bar, on the side the AppIndicator extension puts tray
-//!   icons (`tray-pos`); or wherever Dash to Panel has moved the panel.
+//!   icons (`tray-pos`); or wherever Dash to Panel has moved the panel
 //! - KDE Plasma: the edge of the panel that holds the system tray, read from
-//!   `plasma-org.kde.plasma.desktop-appletsrc`.
+//!   `plasma-org.kde.plasma.desktop-appletsrc`
 
 use std::process::Command;
 
@@ -25,7 +25,6 @@ impl Corner {
     }
 }
 
-/// Best guess at the corner holding the tray icon.
 pub fn tray_corner() -> Corner {
     let desktop = std::env::var("XDG_CURRENT_DESKTOP")
         .unwrap_or_default()
@@ -35,7 +34,7 @@ pub fn tray_corner() -> Corner {
     } else if desktop.contains("gnome") {
         gnome().unwrap_or(Corner::TopRight)
     } else {
-        // Most other desktops keep a bottom panel with the tray at its end.
+        // Most other desktops keep a bottom panel with the tray at its end
         Corner::BottomRight
     }
 }
@@ -51,7 +50,7 @@ fn gnome() -> Option<Corner> {
     let enabled = gsettings(&["get", "org.gnome.shell", "enabled-extensions"]).unwrap_or_default();
     if enabled.contains("dash-to-panel@jderose9.github.com") {
         // Dash to Panel replaces the top bar; its schema may live inside the
-        // extension's folder.
+        // extension's folder
         let schema = "org.gnome.shell.extensions.dash-to-panel";
         let dir = dirs::data_dir()
             .map(|d| d.join("gnome-shell/extensions/dash-to-panel@jderose9.github.com/schemas"))
@@ -67,7 +66,7 @@ fn gnome() -> Option<Corner> {
         }
     }
     // The standard top bar: tray icons on the side the AppIndicator
-    // extension is set to (right unless changed).
+    // extension is set to (right unless changed)
     let side = gsettings(&["get", "org.gnome.shell.extensions.appindicator", "tray-pos"])
         .unwrap_or_default();
     Some(if side.contains("left") {
@@ -85,7 +84,7 @@ enum Edge {
     Right,
 }
 
-/// The first TOP/BOTTOM/LEFT/RIGHT in a Dash to Panel setting value.
+/// The first TOP/BOTTOM/LEFT/RIGHT in a Dash to Panel setting value
 fn first_edge(value: &str) -> Option<Edge> {
     let v = value.to_ascii_uppercase();
     [
@@ -101,7 +100,7 @@ fn first_edge(value: &str) -> Option<Edge> {
 }
 
 /// Where the tray sits on a panel along `edge`: at the right end of a
-/// horizontal panel, at the bottom of a vertical one.
+/// horizontal panel, at the bottom of a vertical one
 fn edge_corner(edge: Edge) -> Corner {
     match edge {
         Edge::Top => Corner::TopRight,
@@ -117,10 +116,10 @@ fn kde() -> Option<Corner> {
 }
 
 /// Find the panel containing the system tray in a Plasma applets config,
-/// and map its edge (`location`: 3 top, 4 bottom, 5 left, 6 right).
+/// and map its edge (`location`: 3 top, 4 bottom, 5 left, 6 right)
 fn kde_corner(config: &str) -> Option<Corner> {
     // Collect each [Containments][N] group's keys, and which containments
-    // hold a system tray applet ([Containments][N][Applets][M]).
+    // hold a system tray applet ([Containments][N][Applets][M])
     let mut panels: Vec<(String, Option<u32>)> = Vec::new(); // (id, location)
     let mut tray_in: Option<String> = None;
     let mut group: Vec<String> = Vec::new();
@@ -204,7 +203,7 @@ plugin=org.kde.plasma.systemtray
 
     #[test]
     fn kde_uses_the_panel_with_the_tray() {
-        // Panel 2 is at the top, but the tray is on panel 7 (left edge).
+        // Panel 2 is at the top, but the tray is on panel 7 (left edge)
         assert_eq!(kde_corner(PLASMA), Some(Corner::BottomLeft));
     }
 
