@@ -104,6 +104,11 @@ impl<R: Run> Backend for Gnome<R> {
         self.applied = None;
     }
 
+    fn hand_over(&mut self) -> io::Result<()> {
+        // Left on at its colour; the backup stays for the final restore
+        Ok(())
+    }
+
     fn restore(&mut self) -> io::Result<()> {
         let Ok(body) = fs::read_to_string(&self.backup_path) else {
             return Ok(());

@@ -6,7 +6,8 @@ summary: Warm up your screen in the evening
 description: |
   LibreFlux gradually warms your screen through the evening, up to a limit you
   choose, and back to normal in the morning. It runs from a tray icon and
-  drives the desktop's own night light, on GNOME and KDE Plasma.
+  drives the desktop's own night light on GNOME, KDE Plasma and Hyprland, and
+  adjusts the display's colour itself on COSMIC, Sway and other desktops.
 
   It never looks up your location and never connects to the internet.
 license: MIT OR Apache-2.0

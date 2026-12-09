@@ -19,6 +19,8 @@ finish-args:
   - --filesystem=~/.config/dconf:ro
   - --talk-name=ca.desrt.dconf
   - --env=DCONF_USER_CONFIG_DIR=.config/dconf
+  # Display gamma and the overlay on other Wayland compositors
+  - --socket=wayland
   # KDE Night Light: kwinrc, and KWin's reload and preview calls
   - --filesystem=xdg-config/kwinrc
   - --talk-name=org.kde.KWin

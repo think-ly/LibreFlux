@@ -190,6 +190,11 @@ impl<R: Run> Backend for Kde<R> {
         self.applied = None;
     }
 
+    fn hand_over(&mut self) -> io::Result<()> {
+        // Left on at its colour; the backup stays for the final restore
+        Ok(())
+    }
+
     fn restore(&mut self) -> io::Result<()> {
         if self.previewing {
             self.preview(None)?;

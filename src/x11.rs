@@ -17,32 +17,7 @@ use x11rb::protocol::xproto::{
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
-use crate::panel::Corner;
-
-/// A rectangle in X pixels (a monitor, or the usable part of one)
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Monitor {
-    pub x: i32,
-    pub y: i32,
-    pub width: u32,
-    pub height: u32,
-}
-
-/// Where a window of `w`×`h` pixels (frame included) goes in `corner` of
-/// `area`, `gap` pixels in from its edges
-pub fn corner_position(area: Monitor, w: f32, h: f32, gap: f32, corner: Corner) -> (f32, f32) {
-    let x = if corner.is_left() {
-        area.x as f32 + gap
-    } else {
-        area.x as f32 + area.width as f32 - w - gap
-    };
-    let y = if corner.is_top() {
-        area.y as f32 + gap
-    } else {
-        area.y as f32 + area.height as f32 - h - gap
-    };
-    (x.max(area.x as f32), y.max(area.y as f32))
-}
+use crate::panel::Monitor;
 
 pub struct Display {
     conn: RustConnection,
@@ -295,31 +270,4 @@ fn intersect(a: Monitor, b: Monitor) -> Monitor {
         height: (bottom - y) as u32,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn corners() {
-        let area = Monitor {
-            x: 100,
-            y: 50,
-            width: 1000,
-            height: 800,
-        };
-        assert_eq!(
-            corner_position(area, 300.0, 200.0, 10.0, Corner::TopRight),
-            (790.0, 60.0)
-        );
-        assert_eq!(
-            corner_position(area, 300.0, 200.0, 10.0, Corner::BottomLeft),
-            (110.0, 640.0)
-        );
-        // Bigger than the area: pinned to its top-left rather than off-screen
-        assert_eq!(
-            corner_position(area, 2000.0, 900.0, 10.0, Corner::BottomRight),
-            (100.0, 50.0)
-        );
-    }
-}
+pub use X11 as Native;

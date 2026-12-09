@@ -5,11 +5,15 @@
 //!   icons (`tray-pos`); or wherever Dash to Panel has moved the panel
 //! - KDE Plasma: the edge of the panel that holds the system tray, read from
 //!   `plasma-org.kde.plasma.desktop-appletsrc`
+//! - Windows: the taskbar's edge
 
+#[cfg(unix)]
 use std::process::Command;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Corner {
+    // Windows never puts the tray top-left
+    #[cfg_attr(windows, allow(dead_code))]
     TopLeft,
     TopRight,
     BottomLeft,
@@ -25,6 +29,52 @@ impl Corner {
     }
 }
 
+/// A rectangle in pixels (a monitor, or the usable part of one)
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Monitor {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Where a window of `w`×`h` pixels (frame included) goes in `corner` of
+/// `area`, `gap` pixels in from its edges
+pub fn corner_position(area: Monitor, w: f32, h: f32, gap: f32, corner: Corner) -> (f32, f32) {
+    let x = if corner.is_left() {
+        area.x as f32 + gap
+    } else {
+        area.x as f32 + area.width as f32 - w - gap
+    };
+    let y = if corner.is_top() {
+        area.y as f32 + gap
+    } else {
+        area.y as f32 + area.height as f32 - h - gap
+    };
+    (x.max(area.x as f32), y.max(area.y as f32))
+}
+
+#[cfg(windows)]
+pub fn tray_corner() -> Corner {
+    use windows_sys::Win32::UI::Shell::{
+        ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETTASKBARPOS, APPBARDATA, SHAppBarMessage,
+    };
+    // SAFETY: zeroed is a valid APPBARDATA once `cbSize` is set
+    let mut data: APPBARDATA = unsafe { std::mem::zeroed() };
+    data.cbSize = std::mem::size_of::<APPBARDATA>() as u32;
+    // SAFETY: `data` is a properly sized, writable struct
+    if unsafe { SHAppBarMessage(ABM_GETTASKBARPOS, &mut data) } == 0 {
+        return Corner::BottomRight;
+    }
+    edge_corner(match data.uEdge {
+        ABE_TOP => Edge::Top,
+        ABE_LEFT => Edge::Left,
+        ABE_RIGHT => Edge::Right,
+        _ => Edge::Bottom,
+    })
+}
+
+#[cfg(unix)]
 pub fn tray_corner() -> Corner {
     let desktop = std::env::var("XDG_CURRENT_DESKTOP")
         .unwrap_or_default()
@@ -33,12 +83,16 @@ pub fn tray_corner() -> Corner {
         kde().unwrap_or(Corner::BottomRight)
     } else if desktop.contains("gnome") {
         gnome().unwrap_or(Corner::TopRight)
+    } else if desktop.contains("hyprland") || desktop.contains("cosmic") {
+        // Waybar and the COSMIC panel sit at the top by default, tray on the right
+        Corner::TopRight
     } else {
         // Most other desktops keep a bottom panel with the tray at its end
         Corner::BottomRight
     }
 }
 
+#[cfg(unix)]
 fn gsettings(args: &[&str]) -> Option<String> {
     let out = Command::new("gsettings").args(args).output().ok()?;
     out.status
@@ -46,6 +100,7 @@ fn gsettings(args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+#[cfg(unix)]
 fn gnome() -> Option<Corner> {
     let enabled = gsettings(&["get", "org.gnome.shell", "enabled-extensions"]).unwrap_or_default();
     if enabled.contains("dash-to-panel@jderose9.github.com") {
@@ -84,6 +139,7 @@ enum Edge {
     Right,
 }
 
+#[cfg(unix)]
 /// The first TOP/BOTTOM/LEFT/RIGHT in a Dash to Panel setting value
 fn first_edge(value: &str) -> Option<Edge> {
     let v = value.to_ascii_uppercase();
@@ -110,11 +166,13 @@ fn edge_corner(edge: Edge) -> Corner {
     }
 }
 
+#[cfg(unix)]
 fn kde() -> Option<Corner> {
     let path = dirs::config_dir()?.join("plasma-org.kde.plasma.desktop-appletsrc");
     kde_corner(&std::fs::read_to_string(path).ok()?)
 }
 
+#[cfg(unix)]
 /// Find the panel containing the system tray in a Plasma applets config,
 /// and map its edge (`location`: 3 top, 4 bottom, 5 left, 6 right)
 fn kde_corner(config: &str) -> Option<Corner> {
@@ -168,7 +226,7 @@ fn kde_corner(config: &str) -> Option<Corner> {
     Some(edge_corner(edge))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
@@ -212,5 +270,33 @@ plugin=org.kde.plasma.systemtray
         let cfg = "[Containments][2]\nlocation=4\nplugin=org.kde.panel\n\n\
                    [Containments][2][Applets][8]\nplugin=org.kde.plasma.systemtray\n";
         assert_eq!(kde_corner(cfg), Some(Corner::BottomRight));
+    }
+}
+
+#[cfg(test)]
+mod corner_tests {
+    use super::*;
+
+    #[test]
+    fn corners() {
+        let area = Monitor {
+            x: 100,
+            y: 50,
+            width: 1000,
+            height: 800,
+        };
+        assert_eq!(
+            corner_position(area, 300.0, 200.0, 10.0, Corner::TopRight),
+            (790.0, 60.0)
+        );
+        assert_eq!(
+            corner_position(area, 300.0, 200.0, 10.0, Corner::BottomLeft),
+            (110.0, 640.0)
+        );
+        // Bigger than the area: pinned to its top-left rather than off-screen
+        assert_eq!(
+            corner_position(area, 2000.0, 900.0, 10.0, Corner::BottomRight),
+            (100.0, 50.0)
+        );
     }
 }

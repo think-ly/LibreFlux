@@ -2,7 +2,7 @@
 
 # LibreFlux
 
-A small f.lux-style screen colour scheduler for Linux. It gradually warms your
+A small f.lux-style screen colour scheduler for Linux and Windows. It gradually warms your
 screen through the evening, up to a limit you choose, and back to normal in the
 morning. It runs from a tray icon, and you set it up in a simple settings
 window with a 24-hour preview graph.
@@ -14,14 +14,19 @@ Sunset times are worked out on your computer, from a fixed time or from a ZIP
 code or coordinates you type in. Everything it needs, including the ZIP code
 table, is built in.
 
-LibreFlux doesn't touch your display hardware itself. It drives the desktop's
-built-in night light, **GNOME Night Light** or **KDE Plasma Night Light**, which
-does the actual colour change smoothly on every monitor (Wayland and X11).
+Where the desktop has a night light of its own (**GNOME**, **KDE Plasma**, or
+**Hyprland** with hyprsunset), LibreFlux drives it by default, so the desktop
+does the actual colour change. Elsewhere, on **Windows**, and on any desktop
+where you pick **Gamma**, it sets the display's colour itself, the way f.lux
+does (see [Requirements](#requirements)).
 
 ## Install
 
+### Linux
+
 Download the latest release, add LibreFlux to your app launcher (with its
-icon) and set it to start when you log in. This works on both GNOME and KDE:
+icon) and set it to start when you log in. This works on GNOME, KDE and other
+desktops:
 
 ```sh
 mkdir -p ~/.local/bin
@@ -37,7 +42,30 @@ commands again.
 AppImages need FUSE, which most desktops include. If it won't start, install
 your distribution's `fuse3` (or `libfuse2`) package.
 
+### Windows
+
+Download `LibreFlux.exe` from the
+[latest release](https://github.com/think-ly/LibreFlux/releases/latest) and run
+it. It works from anywhere, and **Run on startup** in its window starts it
+when you sign in. The .exe isn't signed, so Windows may warn about it the
+first time: choose **More info**, then **Run anyway**.
+
+To add it to the Start menu and Installed apps as well, run this in PowerShell
+from the folder you downloaded it to (it copies LibreFlux to
+`%LOCALAPPDATA%\Programs\LibreFlux`):
+
+```powershell
+.\LibreFlux.exe install
+```
+
+Windows limits how warm apps can make the screen. To allow the warmest
+colours, click **Allow warmer colours** in the window (or run
+`LibreFlux.exe unlock`), approve the administrator prompt, then sign out and
+back in. f.lux asks for the same change.
+
 ## Uninstall
+
+### Linux
 
 Quit LibreFlux (which puts your own Night Light settings back), remove it from
 the app launcher and from startup, and delete the AppImage:
@@ -53,6 +81,12 @@ To also delete your LibreFlux settings:
 ```sh
 rm -rf ~/.config/libreflux ~/.local/state/libreflux
 ```
+
+### Windows
+
+Quit LibreFlux from its tray icon, then delete `LibreFlux.exe`. If you
+installed it, remove it from **Settings > Apps > Installed apps** instead (or
+run `LibreFlux.exe uninstall`). Your settings are in `%APPDATA%\libreflux`.
 
 ## NixOS
 
@@ -79,8 +113,12 @@ programs.appimage = { enable = true; binfmt = true; };
 - Sunset at a fixed time, or calculated from a US ZIP code or latitude and
   longitude (by default the fade starts 30 minutes before the sun sets).
 - Drag a colour slider to preview that colour live.
+- **Method**: use the desktop's night light, or set the display's gamma
+  directly like f.lux. With gamma, LibreFlux takes over from the desktop's
+  night light and puts its settings back when it quits.
 - The settings window opens in the screen corner next to the tray icon, based on
-  where your panel is (GNOME top bar, Dash to Panel, or KDE's panel). Only one
+  where your panel is (GNOME top bar, Dash to Panel, KDE's panel, or the
+  Windows taskbar). Only one
   can be open at a time.
 - **Keep on top**: stays above other windows, in sync with the desktop's own
   "Always on Top" window menu item.
@@ -95,18 +133,35 @@ programs.appimage = { enable = true; binfmt = true; };
 - **KDE Plasma**: click to open the settings window; right-click for a menu.
 - **GNOME**: double-click to open the settings window; click once for a menu.
   (Ubuntu's AppIndicator extension decides this, not LibreFlux.)
+- **Windows**: click to open the settings window; right-click for a menu.
 
 ## Requirements
 
-One of:
+| Desktop | Night light (default) | Gamma |
+|---|---|---|
+| **GNOME** | GNOME Night Light | Display gamma, through GNOME's display API |
+| **KDE Plasma 6** (or 5) | KDE Night Light | X11: display gamma (RandR). Wayland: a warm overlay over each screen, as KWin doesn't let apps set gamma |
+| **Hyprland** | hyprsunset (install it; LibreFlux starts it if it isn't running). Without it, display gamma | Display gamma (`wlr-gamma-control`); stop hyprsunset first |
+| **COSMIC** | Display gamma if the compositor offers it; otherwise a warm overlay over each screen | The same |
+| **Sway, niri, river, labwc and other wlroots-style compositors** | Display gamma (`wlr-gamma-control`) | The same |
+| **Other X11 desktops** | Display gamma (RandR) | The same |
+| **Windows 10 and 11** | Display gamma (GDI gamma ramps), like f.lux | The same |
 
-- **GNOME**, with the AppIndicator extension for the tray icon. Ubuntu ships it
-  enabled; elsewhere, install *AppIndicator and KStatusNotifierItem Support*.
-  Without it, LibreFlux still runs: open it from the app launcher.
-- **KDE Plasma 6** (or 5). The tray icon works out of the box.
+The overlay tints dark areas slightly, which true gamma changes don't. If
+gamma can't be set, LibreFlux falls back to the night light; the window shows
+which method is in use.
 
-The desktop is detected automatically. To force one, set
-`LIBREFLUX_BACKEND=gnome` or `LIBREFLUX_BACKEND=kde`.
+Desktops whose night light service is running are recognised even under other
+names (for example Pantheon, which uses GNOME's).
+
+On Linux the tray icon needs a panel that shows StatusNotifierItem icons (most
+do, including KDE's, Waybar and the COSMIC panel); on GNOME that means the
+AppIndicator extension (Ubuntu ships it enabled; elsewhere install
+*AppIndicator and KStatusNotifierItem Support*). Without one, open LibreFlux
+from the app launcher.
+
+To force a particular method on Linux, set `LIBREFLUX_BACKEND` to `gnome`,
+`kde`, `hyprland`, `gnome-gamma`, `wayland-gamma`, `overlay` or `x11-gamma`.
 
 ## Usage
 
@@ -120,9 +175,12 @@ libreflux quit          quit LibreFlux (and close its window)
 libreflux status        print the current colour temperature
 libreflux install       add LibreFlux to the app launcher and start it at login
 libreflux uninstall     undo `install`
+libreflux unlock        Windows only: allow warmer colours (asks for administrator permission)
 ```
 
-With the AppImage, use `~/.local/bin/LibreFlux.AppImage` in place of `libreflux`.
+With the AppImage, use `~/.local/bin/LibreFlux.AppImage` in place of
+`libreflux`; on Windows, `LibreFlux.exe`. On Windows, running it with no
+command opens the settings window.
 To bind a key, add a custom keyboard shortcut in your desktop's settings that
 runs `LibreFlux.AppImage toggle`.
 
@@ -133,13 +191,20 @@ runs `LibreFlux.AppImage toggle`.
 | `~/.config/libreflux/config.toml` | Settings (plain TOML, safe to edit by hand) |
 | `$XDG_RUNTIME_DIR/libreflux/` | Pause state and live previews (cleared at logout) |
 | `~/.local/state/libreflux/{gnome,kde}-night-light-backup.toml` | Your original Night Light settings, restored on quit |
+| `%APPDATA%\libreflux\config.toml` | Settings on Windows |
+| `%LOCALAPPDATA%\libreflux\` | Pause state and live previews on Windows |
 
 ## Building
 
 ```sh
 cargo build --release              # target/release/libreflux
 ./packaging/build-appimage.sh      # dist/LibreFlux-x86_64.AppImage
+./packaging/build-windows.sh       # dist/LibreFlux.exe (cross-compiled)
 ```
+
+The Windows build needs MinGW-w64 (`sudo apt install mingw-w64`) and the Rust
+target (`rustup target add x86_64-pc-windows-gnu`). It can also be built on
+Windows with `cargo build --release`.
 
 The AppImage script downloads `appimagetool` the first time it runs (to
 `packaging/.tools/`). LibreFlux itself never uses the network.

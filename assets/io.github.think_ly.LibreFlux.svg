@@ -1,6 +1,4 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 64 64">
   <title>LibreFlux</title>
-  <!-- Same shape as the tray icon: a sun at ~3300 K with a darker rim
-       (radius 42% of the size, rim 10% of the size). -->
   <circle cx="32" cy="32" r="23.68" fill="#ffbb81" stroke="#59412d" stroke-width="6.4"/>
 </svg>

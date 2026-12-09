@@ -12,8 +12,8 @@ use crate::config::{
     ClockTime, Config, Control, Preview, SunsetMode, TimeFormat, modified, runtime_dir,
 };
 use crate::schedule::{self, Reason, Times, minute_of_day, temp_at};
+use crate::screen::Native;
 use crate::tray;
-use crate::x11::X11;
 
 /// How long a preview stays valid if the window stops refreshing it
 const PREVIEW_TTL: f64 = 2.0;
@@ -37,6 +37,7 @@ const SAVE_AFTER_IDLE: Duration = Duration::from_millis(500);
 const SAVED_SHOWN_FOR: f32 = 3.0;
 /// Narrowest the graph is allowed to make the window
 const GRAPH_MIN_WIDTH: f32 = 540.0;
+const BACKEND_CHECK_EVERY: Duration = Duration::from_secs(1);
 /// Minimum gap between preview writes while dragging
 const PREVIEW_EVERY: Duration = Duration::from_millis(80);
 
@@ -65,6 +66,7 @@ pub fn run() -> eframe::Result {
 
     // Use X11 (XWayland): Wayland doesn't let apps stay on top or position
     // their own windows
+    #[cfg(unix)]
     if std::env::var_os("DISPLAY").is_some() {
         // SAFETY: nothing else is running yet (no other threads exist)
         unsafe { std::env::remove_var("WAYLAND_DISPLAY") };
@@ -86,6 +88,8 @@ pub fn run() -> eframe::Result {
             .with_min_inner_size([420.0, 300.0])
             .with_window_level(window_level(cfg.always_on_top))
             .with_icon(app_icon(128)),
+        #[cfg(windows)]
+        renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
     eframe::run_native(
@@ -162,7 +166,7 @@ fn app_icon(size: u32) -> std::sync::Arc<egui::IconData> {
 /// that it appears straight away at its final size in the tray's corner
 fn initial_geometry(app: &mut SettingsApp) -> (Vec2, Option<Pos2>) {
     let mut size = app.measure_headless();
-    let Some(display) = crate::x11::Display::connect() else {
+    let Some(display) = crate::screen::Display::connect() else {
         return (size, None);
     };
     let Some(mon) = display.primary_monitor() else {
@@ -180,7 +184,7 @@ fn initial_geometry(app: &mut SettingsApp) -> (Vec2, Option<Pos2>) {
     let w = size.x * scale + (l + r) as f32;
     let h = size.y * scale + (t + b) as f32;
     let corner = crate::panel::tray_corner();
-    let (x, y) = crate::x11::corner_position(area, w, h, CORNER_GAP * scale, corner);
+    let (x, y) = crate::panel::corner_position(area, w, h, CORNER_GAP * scale, corner);
     (size, Some(pos2(x / scale, y / scale)))
 }
 
@@ -196,7 +200,11 @@ fn window_level(on_top: bool) -> egui::WindowLevel {
 fn settings_lock() -> std::io::Result<std::fs::File> {
     let dir = runtime_dir();
     std::fs::create_dir_all(&dir)?;
-    let f = std::fs::File::create(dir.join("settings.lock"))?;
+    let f = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join("settings.lock"))?;
     f.try_lock()
         .map_err(|_| std::io::Error::other("settings window already open"))?;
     Ok(f)
@@ -266,9 +274,9 @@ struct SettingsApp {
     raise_mtime: Option<SystemTime>,
     /// Last seen "close" request (sent when LibreFlux quits)
     close_mtime: Option<SystemTime>,
-    /// X11 connection for always-on-top sync and centring (`None` until
-    /// tried, `Some(None)` if this isn't an X11 window)
-    x11: Option<Option<X11>>,
+    /// The native window, for always-on-top sync and placement (`None`
+    /// until tried, `Some(None)` if it isn't available)
+    x11: Option<Option<Native>>,
     on_top: bool,
     /// When LibreFlux last changed it (the window manager takes a
     /// moment, so don't mistake the old state for a change by the user)
@@ -286,6 +294,13 @@ struct SettingsApp {
     /// Auto-hide: when focus was lost, and whether the window has had focus
     unfocused_since: Option<Instant>,
     auto_hide_armed: bool,
+    /// How the background service is changing the colour, re-read now and
+    /// then
+    backend: Option<String>,
+    backend_checked: Instant,
+    /// The user asked Windows to allow warmer colours
+    #[cfg(windows)]
+    unlock_asked: bool,
 }
 
 impl SettingsApp {
@@ -317,6 +332,10 @@ impl SettingsApp {
             autostart: crate::desktop::autostart_enabled(),
             unfocused_since: None,
             auto_hide_armed: false,
+            backend: tray::backend_name(),
+            backend_checked: Instant::now(),
+            #[cfg(windows)]
+            unlock_asked: false,
         }
     }
 
@@ -390,7 +409,7 @@ impl SettingsApp {
     /// handle "come forward" and "close" requests
     fn manage_window(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         if self.x11.is_none() {
-            self.x11 = Some(X11::for_frame(frame));
+            self.x11 = Some(Native::for_frame(frame));
         }
 
         // Keep on top changed (or the window just opened); repeat the request
@@ -488,12 +507,12 @@ impl SettingsApp {
         let area = x11.display().work_area(mon);
         let (inner, ppp) = ctx.input(|i| (i.viewport().inner_rect, i.pixels_per_point()));
         let Some(inner) = inner else { return false };
-        // X11 works in pixels, egui in points
+        // The window system works in pixels, egui in points
         let (l, r, t, b) = x11.frame_extents().unwrap_or((0, 0, 0, 0));
         let w = inner.width() * ppp + (l + r) as f32;
         let h = inner.height() * ppp + (t + b) as f32;
         let corner = crate::panel::tray_corner();
-        let (x, y) = crate::x11::corner_position(area, w, h, CORNER_GAP * ppp, corner);
+        let (x, y) = crate::panel::corner_position(area, w, h, CORNER_GAP * ppp, corner);
         ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos2(x / ppp, y / ppp)));
         true
     }
@@ -533,6 +552,8 @@ impl SettingsApp {
         if let Some(t) = colour_controls(ui, &mut self.cfg) {
             preview = Some(t);
         }
+
+        self.method_row(ui);
 
         ui.add_space(6.0);
         section(ui, "Schedule");
@@ -598,10 +619,59 @@ impl SettingsApp {
                 time_format,
                 always_on_top: self.cfg.always_on_top,
                 auto_hide: self.cfg.auto_hide,
+                method: self.cfg.method,
                 ..Config::default()
             };
         }
         preview
+    }
+
+    /// How the colour is changed: the desktop's night light or gamma (on
+    /// Windows it's always gamma, so instead offer to lift its limit)
+    fn method_row(&mut self, ui: &mut Ui) {
+        if self.backend_checked.elapsed() >= BACKEND_CHECK_EVERY {
+            self.backend_checked = Instant::now();
+            self.backend = tray::backend_name();
+        }
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            #[cfg(unix)]
+            {
+                ui.label(RichText::new("Method:").weak());
+                ui.selectable_value(
+                    &mut self.cfg.method,
+                    crate::config::Method::NightLight,
+                    "Night light",
+                )
+                .on_hover_text("Use the desktop's own night light where there is one");
+                ui.selectable_value(&mut self.cfg.method, crate::config::Method::Gamma, "Gamma")
+                    .on_hover_text(
+                        "Adjust the display's gamma directly instead of the desktop's night light",
+                    );
+            }
+            #[cfg(windows)]
+            if !crate::backend::windows_gamma::full_range() {
+                if self.unlock_asked {
+                    ui.label(RichText::new("Sign out and back in to allow warmer colours").weak());
+                } else if ui
+                    .button("Allow warmer colours")
+                    .on_hover_text(
+                        "Windows limits how warm apps can make the screen. This lifts the \
+                         limit (asks for administrator permission).",
+                    )
+                    .clicked()
+                    && !ui.is_sizing_pass()
+                {
+                    match crate::backend::windows_gamma::unlock_full_range() {
+                        Ok(()) => self.unlock_asked = true,
+                        Err(e) => eprintln!("libreflux: {e}"),
+                    }
+                }
+            }
+            if let Some(name) = &self.backend {
+                ui.label(RichText::new(format!("Using {name}")).weak());
+            }
+        });
     }
 
     /// The window size (points) that shows all the contents at their
@@ -906,9 +976,15 @@ fn use_12h() -> bool {
     USE_12H.load(Ordering::Relaxed)
 }
 
+#[cfg(windows)]
+fn detect_12h() -> bool {
+    crate::win::locale_uses_12h()
+}
+
 /// Does this desktop/region use a 12-hour clock? GNOME's own clock setting
 /// wins (it follows the region unless the user changed it); otherwise ask the
 /// locale whether its time format has an AM/PM marker
+#[cfg(unix)]
 fn detect_12h() -> bool {
     let run = |cmd: &str, args: &[&str]| {
         std::process::Command::new(cmd)

@@ -91,6 +91,18 @@ pub enum TimeFormat {
     H24,
 }
 
+/// How the screen colour is changed
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum Method {
+    /// The desktop's own night light where there is one, otherwise gamma
+    #[default]
+    NightLight,
+    /// Always set the display's gamma ramps directly, like f.lux, taking
+    /// over from the desktop's night light
+    Gamma,
+}
+
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(default)]
 pub struct Config {
@@ -124,6 +136,7 @@ pub struct Config {
     pub wake_fade_min: u16,
 
     pub time_format: TimeFormat,
+    pub method: Method,
 
     /// Keep the settings window above other windows ("Keep on top")
     pub always_on_top: bool,
@@ -150,6 +163,7 @@ impl Default for Config {
             sunset_lead_min: 30,
             wake_fade_min: 30,
             time_format: TimeFormat::Auto,
+            method: Method::NightLight,
             always_on_top: true,
             auto_hide: true,
         }
@@ -265,6 +279,7 @@ pub fn runtime_dir() -> PathBuf {
         .join("libreflux")
 }
 
+#[cfg(unix)]
 pub fn state_dir() -> PathBuf {
     dirs::state_dir()
         .or_else(dirs::data_local_dir)

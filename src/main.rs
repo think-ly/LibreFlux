@@ -1,16 +1,29 @@
-//! LibreFlux: a f.lux-style colour temperature scheduler for GNOME and KDE Night Light
+//! LibreFlux: a f.lux-style screen colour scheduler for Linux desktops and
+//! Windows
+
+// No console window on Windows
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod backend;
 mod colour;
 mod config;
+#[cfg(unix)]
 mod desktop;
 mod gui;
 mod panel;
 mod schedule;
 mod sun;
 mod tray;
+#[cfg(windows)]
+mod win;
+#[cfg(unix)]
 mod x11;
 mod zip;
+
+#[cfg(windows)]
+use win::{desktop, screen};
+#[cfg(unix)]
+use x11 as screen;
 
 use std::process::ExitCode;
 
@@ -35,10 +48,32 @@ Commands:
   status          Print the current colour temperature
   help            Show this help";
 
+#[cfg(windows)]
+const WINDOWS_USAGE: &str =
+    "  unlock          Let Windows show warmer colours (asks for administrator
+                  permission; sign out and back in afterwards)";
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(windows)]
+    if !matches!(
+        args.first().map(String::as_str),
+        None | Some("run" | "settings")
+    ) {
+        win::attach_console();
+    }
     let result: Result<(), String> = match args.first().map(String::as_str) {
-        None | Some("run") => tray::run().map_err(|e| e.to_string()),
+        // Opening LibreFlux from the Start menu shows the window (which
+        // starts the background part too)
+        #[cfg(windows)]
+        None => gui::run().map_err(|e| e.to_string()),
+        #[cfg(windows)]
+        Some("unlock") => backend::windows_gamma::unlock_full_range()
+            .map(|()| println!("Done. Sign out and back in for it to take effect."))
+            .map_err(|e| e.to_string()),
+        #[cfg(unix)]
+        None => tray::run().map_err(|e| e.to_string()),
+        Some("run") => tray::run().map_err(|e| e.to_string()),
         Some("settings") => gui::run().map_err(|e| e.to_string()),
         Some("toggle") => tray::toggle_pause()
             .map(|paused| println!("{}", if paused { "paused" } else { "resumed" }))
@@ -52,8 +87,12 @@ fn main() -> ExitCode {
         Some("quit") => gui::request_quit().map_err(|e| e.to_string()),
         Some("install") => desktop::install()
             .map(|()| {
+                #[cfg(unix)]
+                let place = "your app launcher and will start when you log in";
+                #[cfg(windows)]
+                let place = "the Start menu and will start when you sign in";
                 println!(
-                    "LibreFlux is in your app launcher and will start when you log in.\n\
+                    "LibreFlux is in {place}.\n\
                      Run `{} uninstall` to remove it.",
                     desktop::self_path().display()
                 )
@@ -73,6 +112,8 @@ fn main() -> ExitCode {
         }
         Some("help" | "-h" | "--help") => {
             println!("{USAGE}");
+            #[cfg(windows)]
+            println!("{WINDOWS_USAGE}");
             Ok(())
         }
         Some(other) => Err(format!("unknown command {other:?}\n\n{USAGE}")),
