@@ -4,7 +4,7 @@
 
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::APP_ID;
@@ -66,6 +66,33 @@ pub fn self_path() -> PathBuf {
         .filter(|p| p.exists())
         .or_else(|| std::env::current_exe().ok())
         .unwrap_or_else(|| PathBuf::from("libreflux"))
+}
+
+/// An AppImage stays mounted for as long as any process has the pipe it
+/// hands to the program; keep that from the processes LibreFlux starts (which
+/// have mounts of their own), or an updated copy would hold on to the old one
+pub fn keep_mount_to_self() {
+    const F_SETFD: i32 = 2;
+    const FD_CLOEXEC: i32 = 1;
+    unsafe extern "C" {
+        fn fcntl(fd: i32, cmd: i32, ...) -> i32;
+    }
+    if std::env::var_os("APPIMAGE").is_none() {
+        return;
+    }
+    let open = fs::read_dir("/proc/self/fd").into_iter().flatten();
+    for fd in open.filter_map(|e| e.ok()?.file_name().to_str()?.parse().ok()) {
+        if fd > 2 {
+            // SAFETY: only sets a flag, and fails harmlessly on a closed one
+            unsafe { fcntl(fd, F_SETFD, FD_CLOEXEC) };
+        }
+    }
+}
+
+/// An update has put this copy (an AppImage) at `path`
+pub fn moved_to(path: &Path) {
+    // SAFETY: only `update::upgrade` calls this, which has a single thread
+    unsafe { std::env::set_var("APPIMAGE", path) };
 }
 
 fn applications_file() -> Option<PathBuf> {
@@ -168,10 +195,26 @@ pub fn install() -> io::Result<()> {
             "installed from a software store, which manages the launcher entry already",
         ));
     }
+    set_autostart(true)?;
+    add_launcher()
+}
+
+fn add_launcher() -> io::Result<()> {
     write(icon_file(), ICON_SVG)?;
     write(applications_file(), &entry(false))?;
-    set_autostart(true)?;
     refresh();
+    Ok(())
+}
+
+/// After an update, set up again whatever was set up before, for this copy
+pub fn set_up_again() -> io::Result<()> {
+    if autostart_enabled() {
+        set_autostart(false)?;
+        set_autostart(true)?;
+    }
+    if applications_file().is_some_and(|p| p.exists()) {
+        add_launcher()?;
+    }
     Ok(())
 }
 

@@ -24,7 +24,7 @@
       <li>A 24-hour graph you can drag to change times and colours</li>
       <li>Sunset from a fixed time, or from a US ZIP code or coordinates</li>
       <li>Live previews while you adjust</li>
-      <li>Never looks up your location and never connects to the internet</li>
+      <li>Never looks up your location, and only connects to the internet when you check for updates</li>
     </ul>
   </description>
 
@@ -60,6 +60,11 @@
   </supports>
 
   <releases>
+    <release version="0.0.3" date="2026-12-09">
+      <description>
+        <p>Windows support, an option to set display gamma directly instead of using the desktop's night light, and a button to check for updates and install them.</p>
+      </description>
+    </release>
     <release version="0.0.1" date="2026-12-05">
       <description>
         <p>First release.</p>

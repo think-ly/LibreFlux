@@ -72,6 +72,8 @@ impl Actions {
                 let mut cfg = Config::load();
                 cfg.enabled = !cfg.enabled;
                 report(cfg.save());
+                // Either way a pause no longer means anything
+                report(Control::update(|c| c.paused_until = None));
             }
             Act::Resume => report(resume()),
             Act::PauseHour => report(pause_for(60)),
@@ -92,7 +94,7 @@ pub fn menu(s: &Shown) -> Vec<Item> {
     ];
     if s.paused {
         items.push(Item::Action("Resume", Act::Resume));
-    } else {
+    } else if s.enabled {
         items.push(Item::Sub(
             "Pause",
             vec![
@@ -119,8 +121,11 @@ pub fn status_line(t: &Target) -> String {
 /// instance is already running or no supported night light is available
 pub fn run() -> io::Result<()> {
     let _lock = single_instance_lock()?;
+    #[cfg(windows)]
+    crate::update::clean_up();
     let mut backend = backend::detect(Config::load().method)?;
-    write_backend_name(backend.name());
+    let mut described = describe(backend.as_ref());
+    write_backend_name(&described);
 
     let quit = Arc::new(AtomicBool::new(false));
     let settings: Arc<Mutex<Option<Child>>> = Arc::default();
@@ -199,6 +204,10 @@ pub fn run() -> io::Result<()> {
                 }
             }
             last_apply = Instant::now();
+            if describe(backend.as_ref()) != described {
+                described = describe(backend.as_ref());
+                write_backend_name(&described);
+            }
         }
 
         let want = Shown {
@@ -215,6 +224,8 @@ pub fn run() -> io::Result<()> {
             shown = want;
         }
         target = new_target;
+        // Reap a settings window that has closed
+        settings_running(&mut settings.lock().unwrap());
         std::thread::sleep(TICK);
     }
 
@@ -234,6 +245,10 @@ pub fn run() -> io::Result<()> {
 /// The colour method changed in the settings: hand over from the old one to
 /// the new one (keeping the old one if that fails)
 fn switch_backend(backend: &mut Box<dyn backend::Backend>, method: crate::config::Method) {
+    // With no night light here, both methods mean gamma
+    if !backend::has_night_light() {
+        return;
+    }
     report(backend.hand_over());
     match backend::detect(method) {
         Ok(b) => *backend = b,
@@ -242,7 +257,18 @@ fn switch_backend(backend: &mut Box<dyn backend::Backend>, method: crate::config
             backend.invalidate();
         }
     }
-    write_backend_name(backend.name());
+    write_backend_name(&describe(backend.as_ref()));
+}
+
+/// In the description of a backend that can't go as warm as asked
+pub const LIMITED: &str = "warmest allowed";
+
+/// The backend's name, plus any limit on how warm it can go
+fn describe(backend: &dyn backend::Backend) -> String {
+    match backend.limit() {
+        Some(k) => format!("{} ({LIMITED}: {k} K)", backend.name()),
+        None => backend.name().to_string(),
+    }
 }
 
 fn backend_path() -> std::path::PathBuf {
@@ -292,22 +318,26 @@ pub fn ensure_running() {
     cmd.arg("run")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null());
-    // Its own process group, so closing the window doesn't take it along
+    if let Err(e) = detached(&mut cmd).spawn() {
+        eprintln!("libreflux: couldn't start the background service: {e}");
+    }
+}
+
+/// Give a process its own group, so closing whatever started it doesn't take
+/// it along
+pub fn detached(cmd: &mut Command) -> &mut Command {
     #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    std::os::unix::process::CommandExt::process_group(cmd, 0);
     #[cfg(windows)]
     {
         const DETACHED_PROCESS: u32 = 0x8;
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x200;
         std::os::windows::process::CommandExt::creation_flags(
-            &mut cmd,
+            cmd,
             DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
         );
     }
-    let spawned = cmd.spawn();
-    if let Err(e) = spawned {
-        eprintln!("libreflux: couldn't start the background service: {e}");
-    }
+    cmd
 }
 
 fn settings_running(slot: &mut Option<Child>) -> bool {
@@ -374,13 +404,28 @@ pub fn pause_until_wake() -> io::Result<()> {
     Control::update(|c| c.paused_until = Some(until))
 }
 
+/// End a pause, and turn LibreFlux back on if it was off
 pub fn resume() -> io::Result<()> {
-    Control::update(|c| c.paused_until = None)
+    Control::update(|c| c.paused_until = None)?;
+    let mut cfg = Config::load();
+    if !cfg.enabled {
+        cfg.enabled = true;
+        cfg.save()?;
+    }
+    Ok(())
 }
 
-/// Pause if running, resume if paused (for a keyboard shortcut)
+/// Whether the background service is running
+pub fn is_running() -> bool {
+    single_instance_lock().is_err()
+}
+
+/// Pause if running, resume if paused, off or not running (for a keyboard
+/// shortcut); returns whether it's now paused
 pub fn toggle_pause() -> io::Result<bool> {
-    let paused = Control::load().is_paused(Local::now().timestamp());
+    let paused = !is_running()
+        || !Config::load().enabled
+        || Control::load().is_paused(Local::now().timestamp());
     if paused {
         resume()?
     } else {

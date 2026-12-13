@@ -1,4 +1,5 @@
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use chrono::Local;
@@ -14,6 +15,7 @@ use crate::config::{
 use crate::schedule::{self, Reason, Times, minute_of_day, temp_at};
 use crate::screen::Native;
 use crate::tray;
+use crate::update::Check;
 
 /// How long a preview stays valid if the window stops refreshing it
 const PREVIEW_TTL: f64 = 2.0;
@@ -41,8 +43,14 @@ const BACKEND_CHECK_EVERY: Duration = Duration::from_secs(1);
 /// Minimum gap between preview writes while dragging
 const PREVIEW_EVERY: Duration = Duration::from_millis(80);
 
-/// Open the settings window, in the screen corner nearest the tray icon
-pub fn run() -> eframe::Result {
+/// `WAYLAND_DISPLAY` as it was before the window gave it up, for processes
+/// that still want it
+#[cfg(unix)]
+pub static WAYLAND_DISPLAY: std::sync::OnceLock<std::ffi::OsString> = std::sync::OnceLock::new();
+
+/// Open the settings window, in the screen corner nearest the tray icon;
+/// `updated` if LibreFlux has just updated itself
+pub fn run(updated: bool) -> eframe::Result {
     // Opening the window also starts the background service if needed
     // Screenshot runs skip this and the single-window lock
     let screenshot_run = std::env::var_os("LIBREFLUX_SCREENSHOT").is_some();
@@ -68,12 +76,18 @@ pub fn run() -> eframe::Result {
     // their own windows
     #[cfg(unix)]
     if std::env::var_os("DISPLAY").is_some() {
+        if let Some(d) = std::env::var_os("WAYLAND_DISPLAY") {
+            let _ = WAYLAND_DISPLAY.set(d);
+        }
         // SAFETY: nothing else is running yet (no other threads exist)
         unsafe { std::env::remove_var("WAYLAND_DISPLAY") };
     }
 
     let cfg = Config::load();
     let mut app = SettingsApp::new();
+    if updated {
+        app.update = Some(Arc::new(Mutex::new(Check::Updated)));
+    }
     let (size, position) = initial_geometry(&mut app);
     let mut viewport = egui::ViewportBuilder::default();
     if let Some(p) = position {
@@ -125,7 +139,7 @@ fn developer_screenshot(ctx: &egui::Context) {
 /// The app icon, drawn from `assets/io.github.think_ly.LibreFlux.svg` (the same file the
 /// launcher and README use): its circle's radius, fill, rim colour and rim
 /// width are read from the SVG, so the two can't drift apart
-fn app_icon(size: u32) -> std::sync::Arc<egui::IconData> {
+fn app_icon(size: u32) -> Arc<egui::IconData> {
     const SVG: &str = include_str!("../assets/io.github.think_ly.LibreFlux.svg");
     let attr = |name: &str| -> Option<&str> {
         let circle = &SVG[SVG.find("<circle")?..];
@@ -155,7 +169,7 @@ fn app_icon(size: u32) -> std::sync::Arc<egui::IconData> {
             rgba.extend_from_slice(&[rgb[0], rgb[1], rgb[2], (outer * 255.0) as u8]);
         }
     }
-    std::sync::Arc::new(egui::IconData {
+    Arc::new(egui::IconData {
         rgba,
         width: size,
         height: size,
@@ -181,6 +195,7 @@ fn initial_geometry(app: &mut SettingsApp) -> (Vec2, Option<Pos2>) {
         (area.height as f32 - (t + b) as f32) / scale - 2.0 * CORNER_GAP,
     );
     size = size.min(max);
+    app.max_size = Some(max);
     let w = size.x * scale + (l + r) as f32;
     let h = size.y * scale + (t + b) as f32;
     let corner = crate::panel::tray_corner();
@@ -208,6 +223,10 @@ fn settings_lock() -> std::io::Result<std::fs::File> {
     f.try_lock()
         .map_err(|_| std::io::Error::other("settings window already open"))?;
     Ok(f)
+}
+
+pub fn is_open() -> bool {
+    settings_lock().is_err()
 }
 
 fn raise_path() -> std::path::PathBuf {
@@ -247,6 +266,18 @@ pub fn quit_marker() -> Option<SystemTime> {
 }
 
 fn setup_style(ctx: &egui::Context) {
+    // Just egui's usual text font, bundled here rather than with its others
+    let mut fonts = egui::FontDefinitions::empty();
+    fonts.font_data.insert(
+        "Ubuntu-Light".into(),
+        Arc::new(egui::FontData::from_static(include_bytes!(
+            "../assets/fonts/Ubuntu-Light.ttf"
+        ))),
+    );
+    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+        fonts.families.insert(family, vec!["Ubuntu-Light".into()]);
+    }
+    ctx.set_fonts(fonts);
     ctx.set_visuals(egui::Visuals::dark());
     ctx.global_style_mut(|s| {
         s.spacing.item_spacing = vec2(8.0, 8.0);
@@ -266,6 +297,10 @@ struct SettingsApp {
     detected_12h: bool,
     /// Frames left in which to fit the window to its contents
     sizing_frames: u8,
+    /// The biggest window (points) that fits the screen's usable area
+    max_size: Option<Vec2>,
+    /// The update check, once the user has asked for one
+    update: Option<Arc<Mutex<Check>>>,
     /// Minute of day at the graph's left edge
     graph_origin: f64,
     /// When settings were last written, for the "Saved" note
@@ -298,9 +333,17 @@ struct SettingsApp {
     /// then
     backend: Option<String>,
     backend_checked: Instant,
-    /// The user asked Windows to allow warmer colours
+    /// Whether the desktop has a night light (otherwise it's gamma)
+    #[cfg(unix)]
+    night_light: bool,
+    /// The user had Windows allow warmer colours from this window
     #[cfg(windows)]
-    unlock_asked: bool,
+    unlocked: bool,
+    /// The "Restart now" popup is open
+    #[cfg(windows)]
+    restart_popup: bool,
+    #[cfg(windows)]
+    restart_error: Option<String>,
 }
 
 impl SettingsApp {
@@ -316,6 +359,8 @@ impl SettingsApp {
             grab: None,
             detected_12h: detect_12h(),
             sizing_frames: 10,
+            max_size: None,
+            update: None,
             graph_origin: 0.0,
             saved_at: None,
             raise_mtime: modified(&raise_path()),
@@ -334,8 +379,14 @@ impl SettingsApp {
             auto_hide_armed: false,
             backend: tray::backend_name(),
             backend_checked: Instant::now(),
+            #[cfg(unix)]
+            night_light: crate::backend::has_night_light(),
             #[cfg(windows)]
-            unlock_asked: false,
+            unlocked: false,
+            #[cfg(windows)]
+            restart_popup: false,
+            #[cfg(windows)]
+            restart_error: None,
         }
     }
 
@@ -468,8 +519,20 @@ impl SettingsApp {
                 self.auto_hide_armed = true;
             }
             Some(false) => {
+                let updating = self.update.as_ref().is_some_and(|u| {
+                    matches!(
+                        *u.lock().unwrap(),
+                        Check::Downloading(_) | Check::Installing
+                    )
+                });
+                #[cfg(windows)]
+                let asking = self.restart_popup;
+                #[cfg(unix)]
+                let asking = false;
                 let enabled = self.cfg.auto_hide
                     && self.auto_hide_armed
+                    && !updating
+                    && !asking
                     && std::env::var_os("LIBREFLUX_SCREENSHOT").is_none();
                 if enabled {
                     let since = *self.unfocused_since.get_or_insert_with(Instant::now);
@@ -593,16 +656,29 @@ impl SettingsApp {
                     quit = true;
                 }
                 ui.add_space(8.0);
-                ui.selectable_value(&mut time_format, TimeFormat::H24, "24-hour");
-                ui.selectable_value(&mut time_format, TimeFormat::H12, "12-hour");
                 let auto = if detected_12h {
                     "Auto (12-hour)"
                 } else {
                     "Auto (24-hour)"
                 };
-                ui.selectable_value(&mut time_format, TimeFormat::Auto, auto)
-                    .on_hover_text("Follows your desktop's clock setting and region");
+                let label = |f: TimeFormat| match f {
+                    TimeFormat::Auto => auto,
+                    TimeFormat::H12 => "12-hour",
+                    TimeFormat::H24 => "24-hour",
+                };
+                egui::ComboBox::from_id_salt("time_format")
+                    .selected_text(label(time_format))
+                    .show_ui(ui, |ui| {
+                        for f in [TimeFormat::Auto, TimeFormat::H12, TimeFormat::H24] {
+                            let r = ui.selectable_value(&mut time_format, f, label(f));
+                            if f == TimeFormat::Auto {
+                                r.on_hover_text("Follows your desktop's clock setting and region");
+                            }
+                        }
+                    });
                 ui.label(RichText::new("Time:").weak());
+                ui.add_space(8.0);
+                self.update_button(ui);
             },
         );
         self.cfg.time_format = time_format;
@@ -626,6 +702,69 @@ impl SettingsApp {
         preview
     }
 
+    /// "Check updates", then how the check and the update itself are going
+    fn update_button(&mut self, ui: &mut Ui) {
+        // Not in a package from a store, which does the updating
+        #[cfg(unix)]
+        if crate::desktop::sandboxed() {
+            return;
+        }
+        let state = self.update.as_ref().map(|u| u.lock().unwrap().clone());
+        let busy = |ui: &mut Ui, text: &str| {
+            ui.label(RichText::new(text).weak());
+            ui.ctx().request_repaint_after(Duration::from_millis(200));
+            false
+        };
+        let check = match state {
+            None => ui
+                .button("Check updates")
+                .on_hover_text("See if there's a newer version of LibreFlux")
+                .clicked(),
+            Some(Check::Checking) => busy(ui, "Checking..."),
+            Some(Check::Downloading(percent)) => busy(ui, &format!("Downloading {percent}%")),
+            Some(Check::Installing) => busy(ui, "Installing..."),
+            Some(Check::UpToDate) => {
+                ui.label(RichText::new("Up to date").weak())
+                    .on_hover_text(format!(
+                        "{} is the latest version",
+                        env!("CARGO_PKG_VERSION")
+                    ));
+                false
+            }
+            Some(Check::Updated) => {
+                ui.label(RichText::new(concat!("Updated to v", env!("CARGO_PKG_VERSION"))).weak());
+                false
+            }
+            Some(Check::Available(tag)) if crate::update::can_install() => {
+                if ui
+                    .button(format!("Update to {tag}"))
+                    .on_hover_text("Download the new version and restart LibreFlux")
+                    .clicked()
+                    && !ui.is_sizing_pass()
+                    && let Some(slot) = &self.update
+                {
+                    crate::update::install(slot.clone(), tag);
+                }
+                false
+            }
+            Some(Check::Available(tag)) => {
+                if ui
+                    .link(format!("Get {tag}"))
+                    .on_hover_text("A newer version is out; opens its download page")
+                    .clicked()
+                    && !ui.is_sizing_pass()
+                {
+                    crate::update::open_page();
+                }
+                false
+            }
+            Some(Check::Failed(e)) => ui.button("Try again").on_hover_text(e).clicked(),
+        };
+        if check && !ui.is_sizing_pass() {
+            self.update = Some(crate::update::start());
+        }
+    }
+
     /// How the colour is changed: the desktop's night light or gamma (on
     /// Windows it's always gamma, so instead offer to lift its limit)
     fn method_row(&mut self, ui: &mut Ui) {
@@ -638,22 +777,55 @@ impl SettingsApp {
             #[cfg(unix)]
             {
                 ui.label(RichText::new("Method:").weak());
-                ui.selectable_value(
-                    &mut self.cfg.method,
-                    crate::config::Method::NightLight,
-                    "Night light",
-                )
-                .on_hover_text("Use the desktop's own night light where there is one");
+                if !self.night_light {
+                    self.cfg.method = crate::config::Method::Gamma;
+                }
+                if self.night_light {
+                    ui.selectable_value(
+                        &mut self.cfg.method,
+                        crate::config::Method::NightLight,
+                        "Night light",
+                    )
+                    .on_hover_text("Use the desktop's own night light");
+                } else {
+                    // Dark and inert, with its reason shown straight away
+                    // (egui's own tooltips wait half a second)
+                    let r = ui.add(
+                        egui::Button::new(
+                            RichText::new("Night light").color(Color32::from_gray(100)),
+                        )
+                        .fill(Color32::from_gray(38))
+                        .stroke(Stroke::NONE)
+                        .sense(Sense::hover()),
+                    );
+                    if r.hovered() && !ui.is_sizing_pass() {
+                        r.show_tooltip_text("This desktop has no night light");
+                    }
+                }
                 ui.selectable_value(&mut self.cfg.method, crate::config::Method::Gamma, "Gamma")
                     .on_hover_text(
                         "Adjust the display's gamma directly instead of the desktop's night light",
                     );
             }
             #[cfg(windows)]
-            if !crate::backend::windows_gamma::full_range() {
-                if self.unlock_asked {
-                    ui.label(RichText::new("Sign out and back in to allow warmer colours").weak());
-                } else if ui
+            if crate::backend::windows_gamma::full_range() {
+                // Only while it makes a difference, unless just asked for
+                let limited = self
+                    .backend
+                    .as_ref()
+                    .is_some_and(|b| b.contains(tray::LIMITED));
+                if (self.unlocked || limited)
+                    && crate::backend::windows_gamma::restart_pending()
+                    && ui
+                        .button("Restart for warmer colours")
+                        .on_hover_text("Windows allows warmer colours once it has restarted")
+                        .clicked()
+                    && !ui.is_sizing_pass()
+                {
+                    self.restart_popup = true;
+                }
+            } else {
+                if ui
                     .button("Allow warmer colours")
                     .on_hover_text(
                         "Windows limits how warm apps can make the screen. This lifts the \
@@ -663,7 +835,12 @@ impl SettingsApp {
                     && !ui.is_sizing_pass()
                 {
                     match crate::backend::windows_gamma::unlock_full_range() {
-                        Ok(()) => self.unlock_asked = true,
+                        Ok(()) => {
+                            self.unlocked = true;
+                            self.restart_popup = true;
+                            // The administrator prompt took the focus
+                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
+                        }
                         Err(e) => eprintln!("libreflux: {e}"),
                     }
                 }
@@ -698,7 +875,8 @@ impl SettingsApp {
         let grab = self.grab;
         self.contents(&mut sizer, control, times, now);
         self.grab = grab;
-        (sizer.min_rect().size() + margins).ceil()
+        // A little spare height: text comes out slightly taller on some systems
+        (sizer.min_rect().size() + margins + vec2(0.0, 10.0)).ceil()
     }
 
     /// Measure the window before it exists, by laying it out once in a
@@ -747,7 +925,9 @@ impl SettingsApp {
         ui.ctx().request_repaint();
         let window = ui.ctx().content_rect().size();
         let mut want = self.measure_window(ui, control, times, now);
-        if let Some(screen) = ui.ctx().input(|i| i.viewport().monitor_size) {
+        if let Some(max) = self.max_size {
+            want = want.min(max);
+        } else if let Some(screen) = ui.ctx().input(|i| i.viewport().monitor_size) {
             // Leave room for the top bar and window title
             want = want.min(screen - vec2(40.0, 120.0));
         }
@@ -791,6 +971,9 @@ impl eframe::App for SettingsApp {
             if self.sizing_frames > 0 {
                 self.fit_window(ui, &control, &times, now);
             }
+            // A solid scroll bar, so a screen too small for everything
+            // doesn't look like it cuts the bottom off
+            ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
             egui::ScrollArea::vertical().show(ui, |ui| {
                 preview = self.contents(ui, &control, &times, now);
             });
@@ -799,7 +982,72 @@ impl eframe::App for SettingsApp {
         let pointer_down = ui.ctx().input(|i| i.pointer.any_down());
         self.set_preview(preview);
         self.save_if_changed(&ui.ctx().clone(), pointer_down);
+
+        #[cfg(windows)]
+        if self.restart_popup {
+            match restart_popup(ui.ctx(), self.restart_error.as_deref()) {
+                Some(Restart::Now) => {
+                    self.restart_error = crate::backend::windows_gamma::restart_windows()
+                        .err()
+                        .map(|e| format!("Couldn't restart: {e}. Restart from the Start menu."));
+                }
+                Some(Restart::Later) => {
+                    self.restart_popup = false;
+                    self.restart_error = None;
+                }
+                None => {}
+            }
+        }
     }
+}
+
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Restart {
+    Now,
+    Later,
+}
+
+/// Asks whether to restart Windows, which it needs before it allows warmer
+/// colours; Escape or a click outside means later
+#[cfg(any(windows, test))]
+fn restart_popup(ctx: &egui::Context, error: Option<&str>) -> Option<Restart> {
+    let mut answer = None;
+    let popup = egui::Modal::new(egui::Id::unique("restart_popup")).show(ctx, |ui| {
+        ui.set_width(340.0);
+        ui.label(
+            RichText::new("Restart to allow warmer colours")
+                .strong()
+                .size(17.0),
+        );
+        ui.label(
+            "Windows will let LibreFlux make the screen warmer once it has restarted. \
+             Save your work in other programs first.",
+        );
+        if let Some(e) = error {
+            ui.colored_label(PREVIEW_ORANGE, e);
+        }
+        ui.add_space(8.0);
+        // Laid out right to left, so listed in reverse
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let size = vec2(0.0, 28.0);
+            let now =
+                egui::Button::new(RichText::new("Restart now").strong().color(Color32::WHITE))
+                    .fill(ui.visuals().selection.bg_fill)
+                    .min_size(size);
+            if ui.add(now).clicked() {
+                answer = Some(Restart::Now);
+            }
+            let later = egui::Button::new("Restart later").min_size(size);
+            if ui.add(later).clicked() {
+                answer = Some(Restart::Later);
+            }
+        });
+    });
+    if answer.is_none() && popup.should_close() {
+        answer = Some(Restart::Later);
+    }
+    answer
 }
 
 fn unix_now() -> f64 {
@@ -917,7 +1165,10 @@ fn header(
                         .num_columns(2)
                         .spacing(vec2(CHECKBOX_COLUMN_GAP, CHECKBOX_GAP))
                         .show(ui, |ui| {
-                            ui.checkbox(&mut cfg.enabled, "Enabled");
+                            if ui.checkbox(&mut cfg.enabled, "Enabled").changed() {
+                                // Either way a pause no longer means anything
+                                let _ = Control::update(|c| c.paused_until = None);
+                            }
                             ui.checkbox(&mut cfg.always_on_top, "Keep on top").on_hover_text(
                                 "Keep this window above others. Same as the window menu's \"Always on Top\".",
                             );
@@ -933,7 +1184,8 @@ fn header(
             let paused = control.is_paused(now.timestamp());
             if paused {
                 if ui.button("Resume").clicked() {
-                    let _ = tray::resume();
+                    cfg.enabled = true;
+                    let _ = Control::update(|c| c.paused_until = None);
                 }
             } else if ui
                 .add_enabled(cfg.enabled, egui::Button::new("Pause 1 h"))
@@ -1136,6 +1388,44 @@ fn apply_drag(cfg: &mut Config, times: &Times, grab: Grab, m: f64, k: u32) {
 
 /// The 24-hour curve, with draggable corners and flat sections
 /// Returns a temperature to preview while something is being dragged
+/// How far a label that would collide with another moves down
+const LABEL_ROW: f32 = 13.0;
+
+/// The wake / sunset / bedtime labels along the top of the graph, as (left
+/// edge, text, row): each centred over its line but kept inside the graph,
+/// and moved down a row if it would run into one before it
+fn top_labels(
+    painter: &egui::Painter,
+    rect: Rect,
+    pts: &[(f64, u32); 6],
+    x_of: impl Fn(f64) -> f32,
+) -> Vec<(f32, Arc<egui::Galley>, usize)> {
+    const GAP: f32 = 8.0;
+    let mut out: Vec<(f32, Arc<egui::Galley>, usize)> = Vec::new();
+    let mut placed: Vec<(f32, f32, usize)> = Vec::new();
+    for (name, i) in [("wake", 0), ("sunset colors", 2), ("bedtime", 5)] {
+        let galley = painter.layout_no_wrap(
+            format!("{name} {}", fmt_minutes(pts[i].0)),
+            FontId::proportional(11.0),
+            Color32::from_gray(170),
+        );
+        let w = galley.size().x;
+        let left = (x_of(pts[i].0) - w / 2.0).clamp(
+            rect.left() + 6.0,
+            (rect.right() - 6.0 - w).max(rect.left() + 6.0),
+        );
+        let clashes = |row: usize| {
+            placed
+                .iter()
+                .any(|&(l, r, pr)| pr == row && left < r + GAP && l < left + w + GAP)
+        };
+        let row = (0..).find(|&row| !clashes(row)).unwrap_or(0);
+        placed.push((left, left + w, row));
+        out.push((left, galley, row));
+    }
+    out
+}
+
 fn graph(
     ui: &mut Ui,
     cfg: &mut Config,
@@ -1154,15 +1444,21 @@ fn graph(
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, CornerRadius::same(8), Color32::from_gray(22));
 
-    let plot = Rect::from_min_max(rect.min + vec2(12.0, 24.0), rect.max - vec2(12.0, 22.0));
     // The graph starts an hour before wake time so the day reads left to
     // right; frozen while dragging so points stop at the edges
     if grab.is_none() {
         *origin = (((times.wake - 60.0) / 60.0).floor() * 60.0).rem_euclid(1440.0);
     }
     let origin = *origin;
+    let (plot_left, plot_width) = (rect.left() + 12.0, rect.width() - 24.0);
     let x_of =
-        |min: f64| plot.left() + ((min - origin).rem_euclid(1440.0) / 1440.0) as f32 * plot.width();
+        |min: f64| plot_left + ((min - origin).rem_euclid(1440.0) / 1440.0) as f32 * plot_width;
+    // Room for a second row of labels at the top when they'd collide
+    let two_rows = top_labels(&painter, rect, &handles(cfg, times), x_of)
+        .iter()
+        .any(|&(_, _, row)| row > 0);
+    let top = if two_rows { 24.0 + LABEL_ROW } else { 24.0 };
+    let plot = Rect::from_min_max(rect.min + vec2(12.0, top), rect.max - vec2(12.0, 22.0));
     // Pointer x to minute of day; capped 5 minutes short of the right edge,
     // which is the same moment as the left edge
     let min_of = |x: f32| {
@@ -1318,26 +1614,16 @@ fn graph(
     }
 
     // Labels for wake / sunset / bedtime along the top
-    for (name, i) in [("wake", 0), ("sunset colors", 2), ("bedtime", 5)] {
-        let x = x_of(pts[i].0);
+    for i in [0, 2, 5] {
         painter.vline(
-            x,
+            x_of(pts[i].0),
             plot.y_range(),
             Stroke::new(1.0, Color32::from_white_alpha(30)),
         );
-        // Centred over its line, but kept inside the graph near the edges
-        let galley = painter.layout_no_wrap(
-            format!("{name} {}", fmt_minutes(pts[i].0)),
-            label_font.clone(),
-            Color32::from_gray(170),
-        );
-        let w = galley.size().x;
-        let left = (x - w / 2.0).clamp(
-            rect.left() + 6.0,
-            (rect.right() - 6.0 - w).max(rect.left() + 6.0),
-        );
+    }
+    for (left, galley, row) in top_labels(&painter, rect, &pts, x_of) {
         painter.galley(
-            pos2(left, rect.top() + 5.0),
+            pos2(left, rect.top() + 5.0 + row as f32 * LABEL_ROW),
             galley,
             Color32::from_gray(170),
         );
@@ -1649,6 +1935,7 @@ mod tests {
     /// Height of the header when laid out headlessly
     fn header_height(control: &Control) -> f32 {
         let ctx = egui::Context::default();
+        setup_style(&ctx);
         let mut height = 0.0;
         let now = Local::now();
         // Two passes: the first loads fonts
@@ -1693,6 +1980,7 @@ mod tests {
     /// frame each; returns the settings afterwards and the graph's rect
     fn drag_on_graph(cfg: &mut Config, frames: &[Vec<egui::Event>]) -> Rect {
         let ctx = egui::Context::default();
+        setup_style(&ctx);
         let t = times(cfg);
         let (mut grab, mut origin, mut rect) = (None, 0.0, Rect::NOTHING);
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(700.0, 400.0));
@@ -1731,6 +2019,48 @@ mod tests {
         let origin = (((cfg.wake_time.minutes() - 60.0) / 60.0).floor() * 60.0).rem_euclid(1440.0);
         let x = plot.left() + (((m - origin).rem_euclid(1440.0)) / 1440.0) as f32 * plot.width();
         pos2(x, plot.bottom() - temp_frac(k) * plot.height())
+    }
+
+    /// Open the restart popup, click on `text` (if it's there) and return the
+    /// popup's answer
+    fn click_in_restart_popup(text: &str) -> Option<Restart> {
+        let ctx = egui::Context::default();
+        setup_style(&ctx);
+        let (mut at, mut answer) = (Pos2::ZERO, None);
+        // Two frames to load fonts and lay out, then press and release
+        for pressed in [None, None, Some(true), Some(false)] {
+            let click = |p| vec![egui::Event::PointerMoved(at), press(at, p)];
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 800.0))),
+                events: pressed.map_or_else(Vec::new, click),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                answer = restart_popup(ui.ctx(), None);
+            });
+            for s in &out.shapes {
+                if let egui::Shape::Text(t) = &s.shape
+                    && t.galley.text() == text
+                {
+                    at = t.visual_bounding_rect().center();
+                }
+            }
+            out.textures_delta.clear();
+        }
+        answer
+    }
+
+    #[test]
+    fn restart_popup_answers() {
+        assert_eq!(click_in_restart_popup("Restart now"), Some(Restart::Now));
+        assert_eq!(
+            click_in_restart_popup("Restart later"),
+            Some(Restart::Later)
+        );
+        let title = "Restart to allow warmer colours";
+        assert_eq!(click_in_restart_popup(title), None);
+        // In the window's corner, outside the popup
+        assert_eq!(click_in_restart_popup("not there"), Some(Restart::Later));
     }
 
     #[test]
@@ -1800,6 +2130,7 @@ mod tests {
     fn header_measures_its_natural_width() {
         // Measured the way the window fits itself: in a huge invisible area
         let ctx = egui::Context::default();
+        setup_style(&ctx);
         let mut width = 0.0;
         for _ in 0..2 {
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {

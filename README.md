@@ -9,7 +9,8 @@ window with a 24-hour preview graph.
 
 <p align="center"><img src="assets/preview.png" width="560" alt="The LibreFlux settings window: a 24-hour colour graph with draggable points, colour sliders and the schedule"></p>
 
-**LibreFlux never looks up your location and never connects to the internet.**
+**LibreFlux never looks up your location, and only connects to the internet when
+you ask it to check for updates.**
 Sunset times are worked out on your computer, from a fixed time or from a ZIP
 code or coordinates you type in. Everything it needs, including the ZIP code
 table, is built in.
@@ -36,8 +37,8 @@ chmod +x ~/.local/bin/LibreFlux.AppImage
 ~/.local/bin/LibreFlux.AppImage install
 ```
 
-Then open **LibreFlux** from your app launcher. To update, run the same
-commands again.
+Then open **LibreFlux** from your app launcher. To update, click
+**Check updates** in its window, or run `LibreFlux.AppImage update`.
 
 AppImages need FUSE, which most desktops include. If it won't start, install
 your distribution's `fuse3` (or `libfuse2`) package.
@@ -48,7 +49,8 @@ Download `LibreFlux.exe` from the
 [latest release](https://github.com/think-ly/LibreFlux/releases/latest) and run
 it. It works from anywhere, and **Run on startup** in its window starts it
 when you sign in. The .exe isn't signed, so Windows may warn about it the
-first time: choose **More info**, then **Run anyway**.
+first time: choose **More info**, then **Run anyway**. To update, click
+**Check updates** in its window.
 
 To add it to the Start menu and Installed apps as well, run this in PowerShell
 from the folder you downloaded it to (it copies LibreFlux to
@@ -60,8 +62,8 @@ from the folder you downloaded it to (it copies LibreFlux to
 
 Windows limits how warm apps can make the screen. To allow the warmest
 colours, click **Allow warmer colours** in the window (or run
-`LibreFlux.exe unlock`), approve the administrator prompt, then sign out and
-back in. f.lux asks for the same change.
+`LibreFlux.exe unlock`), approve the administrator prompt, then restart
+Windows. f.lux asks for the same change.
 
 ## Uninstall
 
@@ -124,6 +126,8 @@ programs.appimage = { enable = true; binfmt = true; };
   "Always on Top" window menu item.
 - **Auto-hide**: closes when you click on something else, like f.lux.
 - **Run on startup**: starts when you log in.
+- **Check updates**: downloads the new version from GitHub, if there is one, and
+  restarts into it. It only checks when you click.
 - Pause for an hour, until wake time, or until resumed.
 - Quitting puts your original Night Light settings back.
 - 12- or 24-hour times, following your desktop's clock setting by default.
@@ -170,9 +174,10 @@ libreflux               run in the background with a tray icon
 libreflux settings      open the settings window
 libreflux toggle        pause if running, resume if paused
 libreflux pause [MIN]   pause for MIN minutes (default: until resumed)
-libreflux resume        resume the schedule
+libreflux resume        resume (and turn on or start LibreFlux if needed)
 libreflux quit          quit LibreFlux (and close its window)
 libreflux status        print the current colour temperature
+libreflux update        update to the latest version, if there's a newer one
 libreflux install       add LibreFlux to the app launcher and start it at login
 libreflux uninstall     undo `install`
 libreflux unlock        Windows only: allow warmer colours (asks for administrator permission)

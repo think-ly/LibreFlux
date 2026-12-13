@@ -2,7 +2,7 @@
 # Build dist/LibreFlux-x86_64.AppImage
 #
 # Downloads appimagetool (and, through it, the AppImage runtime) the first
-# time; LibreFlux itself never uses the network
+# time
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

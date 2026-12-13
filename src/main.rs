@@ -14,6 +14,7 @@ mod panel;
 mod schedule;
 mod sun;
 mod tray;
+mod update;
 #[cfg(windows)]
 mod win;
 #[cfg(unix)]
@@ -41,24 +42,27 @@ Commands:
   settings        Open the settings window
   toggle          Pause if running, resume if paused (for a keyboard shortcut)
   pause [MIN]     Pause for MIN minutes (default: until resumed)
-  resume          Resume the schedule
+  resume          Resume (and turn on or start LibreFlux if needed)
   quit            Quit LibreFlux (and close its window)
   install         Add LibreFlux to the app launcher and start it at login
   uninstall       Undo `install`
   status          Print the current colour temperature
+  update          Update to the latest version, if there's a newer one
   help            Show this help";
 
 #[cfg(windows)]
 const WINDOWS_USAGE: &str =
     "  unlock          Let Windows show warmer colours (asks for administrator
-                  permission; sign out and back in afterwards)";
+                  permission; restart Windows afterwards)";
 
 fn main() -> ExitCode {
+    #[cfg(unix)]
+    desktop::keep_mount_to_self();
     let args: Vec<String> = std::env::args().skip(1).collect();
     #[cfg(windows)]
     if !matches!(
         args.first().map(String::as_str),
-        None | Some("run" | "settings")
+        None | Some("run" | "settings" | "upgrade")
     ) {
         win::attach_console();
     }
@@ -66,38 +70,33 @@ fn main() -> ExitCode {
         // Opening LibreFlux from the Start menu shows the window (which
         // starts the background part too)
         #[cfg(windows)]
-        None => gui::run().map_err(|e| e.to_string()),
+        None => gui::run(false).map_err(|e| e.to_string()),
         #[cfg(windows)]
         Some("unlock") => backend::windows_gamma::unlock_full_range()
-            .map(|()| println!("Done. Sign out and back in for it to take effect."))
+            .map(|()| println!("Done. Restart Windows for it to take effect."))
             .map_err(|e| e.to_string()),
         #[cfg(unix)]
         None => tray::run().map_err(|e| e.to_string()),
         Some("run") => tray::run().map_err(|e| e.to_string()),
-        Some("settings") => gui::run().map_err(|e| e.to_string()),
-        Some("toggle") => tray::toggle_pause()
-            .map(|paused| println!("{}", if paused { "paused" } else { "resumed" }))
-            .map_err(|e| e.to_string()),
+        // "settings updated" is how an update reopens the window
+        Some("settings") => {
+            gui::run(args.get(1).is_some_and(|a| a == "updated")).map_err(|e| e.to_string())
+        }
+        Some("toggle") => match tray::toggle_pause() {
+            Ok(true) => pause_done(),
+            Ok(false) => resume_done(),
+            Err(e) => Err(e.to_string()),
+        },
         Some("pause") => match args.get(1).map(|m| m.parse::<i64>()) {
-            None => tray::pause_indefinitely().map_err(|e| e.to_string()),
-            Some(Ok(m)) if m > 0 => tray::pause_for(m).map_err(|e| e.to_string()),
+            None => pause(tray::pause_indefinitely),
+            Some(Ok(m)) if m > 0 => pause(|| tray::pause_for(m)),
             Some(_) => Err("pause takes a number of minutes".into()),
         },
-        Some("resume") => tray::resume().map_err(|e| e.to_string()),
+        Some("resume") => tray::resume()
+            .map_err(|e| e.to_string())
+            .and_then(|()| resume_done()),
         Some("quit") => gui::request_quit().map_err(|e| e.to_string()),
-        Some("install") => desktop::install()
-            .map(|()| {
-                #[cfg(unix)]
-                let place = "your app launcher and will start when you log in";
-                #[cfg(windows)]
-                let place = "the Start menu and will start when you sign in";
-                println!(
-                    "LibreFlux is in {place}.\n\
-                     Run `{} uninstall` to remove it.",
-                    desktop::self_path().display()
-                )
-            })
-            .map_err(|e| e.to_string()),
+        Some("install") => install(),
         Some("uninstall") => desktop::uninstall()
             .map(|()| println!("Removed LibreFlux from the app launcher and from startup."))
             .map_err(|e| e.to_string()),
@@ -110,6 +109,12 @@ fn main() -> ExitCode {
             println!("{}", tray::status_line(&t));
             Ok(())
         }
+        Some("update") => update::run(),
+        // Not for people: the old version runs this on the new one
+        Some("upgrade") => match args.get(1) {
+            Some(target) => update::upgrade(target.as_ref()),
+            None => Err("upgrade takes the path of the LibreFlux to replace".into()),
+        },
         Some("help" | "-h" | "--help") => {
             println!("{USAGE}");
             #[cfg(windows)]
@@ -125,4 +130,63 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Pause (only meaningful while LibreFlux is running)
+fn pause(f: impl FnOnce() -> std::io::Result<()>) -> Result<(), String> {
+    if !tray::is_running() {
+        return Err("LibreFlux isn't running, so the screen colour is untouched already".into());
+    }
+    f().map_err(|e| e.to_string())?;
+    pause_done()
+}
+
+fn pause_done() -> Result<(), String> {
+    let until = config::Control::load().paused_until;
+    match until.and_then(|t| chrono::DateTime::from_timestamp(t, 0)) {
+        Some(t) if until != Some(i64::MAX) => {
+            println!("Paused until {}", t.with_timezone(&Local).format("%H:%M"))
+        }
+        _ => println!("Paused until you resume"),
+    }
+    Ok(())
+}
+
+/// After resuming, start LibreFlux if it isn't running, so it takes effect
+fn resume_done() -> Result<(), String> {
+    if tray::is_running() {
+        println!("Resumed");
+    } else {
+        tray::ensure_running();
+        println!("Resumed, and started LibreFlux");
+    }
+    Ok(())
+}
+
+/// Install, or if LibreFlux already starts at login, offer to set that up
+/// again (the same as turning "Run on startup" off and on)
+fn install() -> Result<(), String> {
+    if desktop::autostart_enabled() {
+        print!("Already installed. Uninstall and reinstall the service to start at boot? [Y/n] ");
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+        let mut answer = String::new();
+        // No terminal to ask on counts as the default, yes
+        let _ = std::io::stdin().read_line(&mut answer);
+        if answer.trim().to_ascii_lowercase().starts_with('n') {
+            println!("Left as it was.");
+            return Ok(());
+        }
+        desktop::set_autostart(false).map_err(|e| e.to_string())?;
+    }
+    desktop::install().map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    let place = "your app launcher and will start when you log in";
+    #[cfg(windows)]
+    let place = "the Start menu and will start when you sign in";
+    println!(
+        "LibreFlux is in {place}.\n\
+         Run `{} uninstall` to remove it.",
+        desktop::self_path().display()
+    );
+    Ok(())
 }

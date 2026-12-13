@@ -5,6 +5,8 @@
 //!   icons (`tray-pos`); or wherever Dash to Panel has moved the panel
 //! - KDE Plasma: the edge of the panel that holds the system tray, read from
 //!   `plasma-org.kde.plasma.desktop-appletsrc`
+//! - Other X11 desktops (Xfce, MATE, Cinnamon...): the edge a panel takes
+//!   space from, from the usable area the window manager publishes
 //! - Windows: the taskbar's edge
 
 #[cfg(unix)]
@@ -87,8 +89,34 @@ pub fn tray_corner() -> Corner {
         // Waybar and the COSMIC panel sit at the top by default, tray on the right
         Corner::TopRight
     } else {
-        // Most other desktops keep a bottom panel with the tray at its end
-        Corner::BottomRight
+        // Otherwise most desktops keep a bottom panel with the tray at its end
+        panel_edge().map_or(Corner::BottomRight, edge_corner)
+    }
+}
+
+#[cfg(unix)]
+fn panel_edge() -> Option<Edge> {
+    let display = crate::screen::Display::connect()?;
+    let mon = display.primary_monitor()?;
+    reserved_edge(mon, display.work_area(mon))
+}
+
+#[cfg(unix)]
+/// The edge of `mon` that panels keep out of `area`; top first, as desktops
+/// with two panels (MATE) put the tray on the top one
+fn reserved_edge(mon: Monitor, area: Monitor) -> Option<Edge> {
+    let right = |m: Monitor| m.x + m.width as i32;
+    let bottom = |m: Monitor| m.y + m.height as i32;
+    if area.y > mon.y {
+        Some(Edge::Top)
+    } else if bottom(area) < bottom(mon) {
+        Some(Edge::Bottom)
+    } else if area.x > mon.x {
+        Some(Edge::Left)
+    } else if right(area) < right(mon) {
+        Some(Edge::Right)
+    } else {
+        None
     }
 }
 
@@ -270,6 +298,33 @@ plugin=org.kde.plasma.systemtray
         let cfg = "[Containments][2]\nlocation=4\nplugin=org.kde.panel\n\n\
                    [Containments][2][Applets][8]\nplugin=org.kde.plasma.systemtray\n";
         assert_eq!(kde_corner(cfg), Some(Corner::BottomRight));
+    }
+
+    #[test]
+    fn panel_edge_from_work_area() {
+        let mon = Monitor {
+            x: 0,
+            y: 0,
+            width: 2560,
+            height: 1440,
+        };
+        let area = |x, y, width, height| Monitor {
+            x,
+            y,
+            width,
+            height,
+        };
+        // Xfce's top panel
+        assert_eq!(reserved_edge(mon, area(0, 34, 2560, 1406)), Some(Edge::Top));
+        assert_eq!(
+            reserved_edge(mon, area(0, 0, 2560, 1400)),
+            Some(Edge::Bottom)
+        );
+        assert_eq!(
+            reserved_edge(mon, area(48, 0, 2512, 1440)),
+            Some(Edge::Left)
+        );
+        assert_eq!(reserved_edge(mon, mon), None);
     }
 }
 

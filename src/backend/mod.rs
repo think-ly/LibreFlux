@@ -66,6 +66,12 @@ pub trait Backend {
     #[cfg(unix)]
     fn night_light_changed(&mut self) {}
 
+    /// The warmest colour the system lets this reach, when that's short of
+    /// what LibreFlux asks for
+    fn limit(&self) -> Option<u32> {
+        None
+    }
+
     /// Called on every tick of the background loop, for backends that need
     /// to handle events (outputs appearing, compositor requests)
     fn tick(&mut self) {}
@@ -318,6 +324,20 @@ pub fn gamma_candidates(session: &Session) -> Vec<Kind> {
         list.push(Kind::X11Gamma);
     }
     list
+}
+
+/// Whether this desktop has a night light of its own, so that the choice of
+/// method matters
+#[cfg(unix)]
+pub fn has_night_light() -> bool {
+    candidates(&Session::current())
+        .first()
+        .is_some_and(|k| matches!(k, Kind::Gnome | Kind::Kde | Kind::Hyprland))
+}
+
+#[cfg(windows)]
+pub fn has_night_light() -> bool {
+    false
 }
 
 /// The desktop night light to switch off while gamma is forced

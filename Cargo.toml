@@ -1,6 +1,6 @@
 [package]
 name = "libreflux"
-version = "0.0.1"
+version = "0.0.3"
 edition = "2024"
 description = "A f.lux-style screen colour scheduler for Linux desktops and Windows"
 license = "MIT OR Apache-2.0"
@@ -11,13 +11,17 @@ categories = ["gui"]
 [dependencies]
 chrono = "0.4.45"
 dirs = "7.0.0"
-eframe = { version = "0.38.0", default-features = false, features = ["glow", "wayland", "x11", "default_fonts", "accesskit"] }
+eframe = { version = "0.38.0", default-features = false, features = ["glow", "wayland", "x11"] }
 raw-window-handle = "0.6.2"
 serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.2.3"
+# Only for updates; rustls with bundled root certificates, so it needs
+# nothing from the system
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 
 [target.'cfg(unix)'.dependencies]
-ksni = { version = "0.3.8", features = ["blocking"] }
+ksni = { version = "0.3.8", default-features = false, features = ["async-io", "blocking"] }
 smithay-client-toolkit = { version = "0.19.2", default-features = false }
 wayland-client = { version = "0.31.15", default-features = false }
 wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
@@ -35,12 +39,16 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Console",
     "Win32_System_LibraryLoader",
     "Win32_System_Registry",
+    "Win32_System_SystemInformation",
     "Win32_UI_ColorSystem",
     "Win32_UI_HiDpi",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+# Small over fast: nothing here is heavy work, and it nearly halves the size
 [profile.release]
-lto = "thin"
+lto = "fat"
+codegen-units = 1
+opt-level = "s"
 strip = true

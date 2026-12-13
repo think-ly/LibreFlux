@@ -114,9 +114,13 @@ impl Backend for X11Gamma {
             let [r, g, b] = &c.original;
             self.conn
                 .randr_set_crtc_gamma(c.crtc, r, g, b)
+                .map_err(err)?
+                // Waits until it's done: the X server can drop requests still
+                // on their way when LibreFlux exits
+                .check()
                 .map_err(err)?;
         }
         self.applied = None;
-        self.conn.flush().map_err(err)
+        Ok(())
     }
 }

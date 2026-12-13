@@ -4,8 +4,9 @@
 use std::fs;
 use std::io;
 use std::os::windows::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 use windows_sys::Win32::System::Registry::HKEY_CURRENT_USER;
 
@@ -16,8 +17,20 @@ const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstal
 const VALUE: &str = "LibreFlux";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// Where an update has put this copy (Windows keeps reporting the path it
+/// was started from)
+static MOVED_TO: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn moved_to(path: &Path) {
+    let _ = MOVED_TO.set(path.to_path_buf());
+}
+
 pub fn self_path() -> PathBuf {
-    std::env::current_exe().unwrap_or_else(|_| PathBuf::from("LibreFlux.exe"))
+    MOVED_TO
+        .get()
+        .cloned()
+        .or_else(|| std::env::current_exe().ok())
+        .unwrap_or_else(|| PathBuf::from("LibreFlux.exe"))
 }
 
 fn install_dir() -> io::Result<PathBuf> {
@@ -30,7 +43,7 @@ fn shortcut_path() -> Option<PathBuf> {
     dirs::data_dir().map(|d| d.join(r"Microsoft\Windows\Start Menu\Programs\LibreFlux.lnk"))
 }
 
-fn quoted(p: &std::path::Path) -> String {
+fn quoted(p: &Path) -> String {
     format!("\"{}\"", p.display())
 }
 
@@ -45,6 +58,25 @@ pub fn set_autostart(on: bool) -> io::Result<()> {
     } else {
         reg_delete(HKEY_CURRENT_USER, RUN_KEY, VALUE)
     }
+}
+
+/// After an update, set up again whatever was set up before, for this copy
+pub fn set_up_again() -> io::Result<()> {
+    if autostart_enabled() {
+        set_autostart(false)?;
+        set_autostart(true)?;
+    }
+    // The shortcut and the rest of the entry in Installed apps still apply
+    let installed = reg_string(HKEY_CURRENT_USER, UNINSTALL_KEY, "InstallLocation");
+    if installed.is_some_and(|dir| self_path().starts_with(dir)) {
+        reg_set_string(
+            HKEY_CURRENT_USER,
+            UNINSTALL_KEY,
+            "DisplayVersion",
+            env!("CARGO_PKG_VERSION"),
+        )?;
+    }
+    Ok(())
 }
 
 fn powershell(script: &str) -> io::Result<()> {
@@ -74,7 +106,7 @@ pub fn install() -> io::Result<()> {
     }
 
     if let Some(link) = shortcut_path() {
-        let ps = |s: &std::path::Path| s.display().to_string().replace('\'', "''");
+        let ps = |s: &Path| s.display().to_string().replace('\'', "''");
         powershell(&format!(
             "$s = (New-Object -ComObject WScript.Shell).CreateShortcut('{}'); \
              $s.TargetPath = '{}'; $s.IconLocation = '{},0'; \

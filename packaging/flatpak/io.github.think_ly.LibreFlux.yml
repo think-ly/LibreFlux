@@ -52,7 +52,7 @@ modules:
       # For Flathub, replace with a git source pinned to a release tag:
       #   - type: git
       #     url: https://github.com/think-ly/LibreFlux.git
-      #     tag: v0.0.1
+      #     tag: v0.0.3
       #     commit: <full commit hash>
       - type: dir
         path: ../..

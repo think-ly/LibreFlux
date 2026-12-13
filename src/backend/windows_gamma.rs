@@ -40,6 +40,8 @@ pub struct WindowsGamma {
     last_set: Instant,
     /// The warmest colour Windows has accepted, when it limits the range
     warmest: u32,
+    /// Try past `warmest` once more, in case the refusal was a passing one
+    retry: bool,
 }
 
 fn attached_displays() -> Vec<Vec<u16>> {
@@ -84,7 +86,11 @@ fn with_dc<T>(name: &[u16], f: impl FnOnce(HDC) -> T) -> Option<T> {
 fn ramp_for(temp: u32) -> Box<Ramp> {
     let mut out = Box::new([0u16; 768]);
     for (c, channel) in ramp::ramps(256, temp).iter().enumerate() {
-        out[c * 256..(c + 1) * 256].copy_from_slice(channel);
+        for (i, &v) in channel.iter().enumerate() {
+            // Never quite flat (blue is all zero below about 1900 K), which
+            // some drivers refuse; the difference is invisible
+            out[c * 256 + i] = v.max(i as u16);
+        }
     }
     out
 }
@@ -103,8 +109,40 @@ pub fn full_range() -> bool {
     reg_dword(HKEY_LOCAL_MACHINE, ICM_KEY, "GdiIcmGammaRange") == Some(FULL_RANGE)
 }
 
+/// Touched when the limit is lifted, to tell whether Windows has restarted
+/// since
+fn unlocked_marker() -> std::path::PathBuf {
+    crate::config::runtime_dir().join("unlocked")
+}
+
+/// Whether the limit was lifted but Windows hasn't restarted yet
+pub fn restart_pending() -> bool {
+    use windows_sys::Win32::System::SystemInformation::GetTickCount64;
+    // SAFETY: takes no arguments
+    let uptime = Duration::from_millis(unsafe { GetTickCount64() });
+    full_range()
+        && crate::config::modified(&unlocked_marker())
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|since| since < uptime)
+}
+
+pub fn restart_windows() -> io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    // Not forced, so programs with unsaved work can still hold it up
+    let status = std::process::Command::new("shutdown.exe")
+        .args(["/r", "/t", "0"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other("Windows refused"))
+    }
+}
+
 /// Ask Windows (with an administrator prompt) to allow warmer colours; takes
-/// effect after signing out and back in
+/// effect after a restart
 pub fn unlock_full_range() -> io::Result<()> {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
@@ -122,9 +160,15 @@ pub fn unlock_full_range() -> io::Result<()> {
             SW_HIDE,
         )
     };
-    // Values above 32 mean success
+    // Values above 32 mean the command started; give it a moment to finish
     if result as usize > 32 {
-        Ok(())
+        let started = Instant::now();
+        while !full_range() && started.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    if full_range() {
+        crate::config::write_atomic(&unlocked_marker(), b"")
     } else {
         Err(io::Error::other("the change wasn't allowed"))
     }
@@ -137,6 +181,7 @@ impl WindowsGamma {
             applied: None,
             last_set: Instant::now(),
             warmest: MIN_TEMP,
+            retry: false,
         };
         me.find_displays();
         if me.displays.is_empty() {
@@ -211,12 +256,26 @@ impl Backend for WindowsGamma {
     }
 
     fn apply(&mut self, temp: u32) -> io::Result<()> {
-        let temp = round_temp(temp).max(self.warmest);
+        let wanted = round_temp(temp);
+        let retry = std::mem::take(&mut self.retry) && wanted < self.warmest;
+        let temp = if retry {
+            wanted
+        } else {
+            wanted.max(self.warmest)
+        };
         if self.applied == Some(temp) {
             return Ok(());
         }
         let set = if self.set_all(temp) {
+            if retry {
+                self.warmest = MIN_TEMP;
+            }
             temp
+        } else if retry {
+            // Still refused: back to the known limit, without searching
+            // (and flickering) again
+            self.set_all(self.warmest);
+            self.warmest
         } else {
             let warmest = self.find_warmest(temp)?;
             self.warmest = warmest;
@@ -234,8 +293,13 @@ impl Backend for WindowsGamma {
         }
     }
 
+    fn limit(&self) -> Option<u32> {
+        (self.warmest > MIN_TEMP).then_some(self.warmest)
+    }
+
     fn invalidate(&mut self) {
         self.applied = None;
+        self.retry = true;
     }
 
     fn restore(&mut self) -> io::Result<()> {
