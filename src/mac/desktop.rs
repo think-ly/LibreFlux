@@ -15,12 +15,14 @@ pub fn moved_to(path: &Path) {
     let _ = MOVED_TO.set(path.to_path_buf());
 }
 
-/// The program inside `LibreFlux.app`
+/// The program inside `LibreFlux.app` (macOS reports the path it was started
+/// by, which may be the `libreflux` link)
 pub fn self_path() -> PathBuf {
     MOVED_TO
         .get()
         .cloned()
         .or_else(|| std::env::current_exe().ok())
+        .map(|p| fs::canonicalize(&p).unwrap_or(p))
         .unwrap_or_else(|| PathBuf::from("libreflux"))
 }
 

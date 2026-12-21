@@ -1,7 +1,7 @@
 name: libreflux
 title: LibreFlux
 base: core24
-version: '0.0.3'
+version: '0.0.4'
 summary: Warm up your screen in the evening
 description: |
   LibreFlux gradually warms your screen through the evening, up to a limit you

@@ -6,6 +6,7 @@
 
 mod backend;
 mod colour;
+mod command;
 mod config;
 #[cfg(freedesktop)]
 mod desktop;
@@ -63,6 +64,16 @@ fn main() -> ExitCode {
     #[cfg(freedesktop)]
     desktop::keep_mount_to_self();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Builds run from a build folder don't take over the command; the old
+    // version runs `upgrade` on the new one from where it was downloaded
+    if !cfg!(debug_assertions)
+        && !matches!(
+            args.first().map(String::as_str),
+            Some("install" | "uninstall" | "upgrade")
+        )
+    {
+        let _ = command::ensure(false);
+    }
     #[cfg(windows)]
     if !matches!(
         args.first().map(String::as_str),
@@ -102,6 +113,7 @@ fn main() -> ExitCode {
         Some("quit") => gui::request_quit().map_err(|e| e.to_string()),
         Some("install") => install(),
         Some("uninstall") => desktop::uninstall()
+            .and_then(|()| command::remove())
             .map(|()| println!("Removed LibreFlux from the app launcher and from startup."))
             .map_err(|e| e.to_string()),
         Some("status") => {
@@ -177,6 +189,7 @@ fn install() -> Result<(), String> {
         // No terminal to ask on counts as the default, yes
         let _ = std::io::stdin().read_line(&mut answer);
         if answer.trim().to_ascii_lowercase().starts_with('n') {
+            let _ = command::ensure(true);
             println!("Left as it was.");
             return Ok(());
         }
@@ -189,10 +202,19 @@ fn install() -> Result<(), String> {
     let place = "the Start menu and will start when you sign in";
     #[cfg(target_os = "macos")]
     let place = "set to start when you log in";
-    println!(
-        "LibreFlux is in {place}.\n\
-         Run `{} uninstall` to remove it.",
-        desktop::self_path().display()
-    );
+    let command = match command::ensure(true) {
+        Ok(true) => {
+            println!("LibreFlux is in {place}.\nIn new terminals, it's the `libreflux` command.");
+            "libreflux".to_string()
+        }
+        result => {
+            if let Err(e) = result {
+                eprintln!("libreflux: couldn't add the `libreflux` command: {e}");
+            }
+            println!("LibreFlux is in {place}.");
+            desktop::self_path().display().to_string()
+        }
+    };
+    println!("Run `{command} uninstall` to remove it.");
     Ok(())
 }

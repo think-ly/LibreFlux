@@ -33,7 +33,8 @@ pub fn self_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("LibreFlux.exe"))
 }
 
-fn install_dir() -> io::Result<PathBuf> {
+/// Where `install` puts LibreFlux
+pub fn install_dir() -> io::Result<PathBuf> {
     dirs::data_local_dir()
         .map(|d| d.join("Programs").join("LibreFlux"))
         .ok_or_else(|| io::Error::other("no local app data folder"))

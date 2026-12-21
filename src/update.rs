@@ -245,6 +245,9 @@ pub fn upgrade(target: &Path) -> Result<(), String> {
     if let Err(e) = desktop::set_up_again() {
         eprintln!("libreflux: couldn't set up starting at login again: {e}");
     }
+    if let Err(e) = crate::command::ensure(true) {
+        eprintln!("libreflux: couldn't set up the `libreflux` command again: {e}");
+    }
 
     let (running, window) = (tray::is_running(), gui::is_open());
     gui::request_quit()

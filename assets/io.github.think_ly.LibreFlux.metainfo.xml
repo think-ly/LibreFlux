@@ -60,6 +60,11 @@
   </supports>
 
   <releases>
+    <release version="0.0.4" date="2026-12-21">
+      <description>
+        <p>macOS support.</p>
+      </description>
+    </release>
     <release version="0.0.3" date="2026-12-09">
       <description>
         <p>Windows support, an option to set display gamma directly instead of using the desktop's night light, and a button to check for updates and install them.</p>

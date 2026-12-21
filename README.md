@@ -38,7 +38,7 @@ chmod +x ~/.local/bin/LibreFlux.AppImage
 ```
 
 Then open **LibreFlux** from your app launcher. To update, click
-**Check updates** in its window, or run `LibreFlux.AppImage update`.
+**Check updates** in its window, or run `libreflux update`.
 
 AppImages need FUSE, which most desktops include. If it won't start, install
 your distribution's `fuse3` (or `libfuse2`) package.
@@ -60,6 +60,11 @@ from the folder you downloaded it to (it copies LibreFlux to
 .\LibreFlux.exe install
 ```
 
+LibreFlux adds a `libreflux` command for terminals when it starts: a small
+script in `%LOCALAPPDATA%\Programs\LibreFlux\bin`, a folder it adds to your
+own `PATH` (no administrator permission needed). It runs the installed copy if
+there is one.
+
 Windows limits how warm apps can make the screen. To allow the warmest
 colours, click **Allow warmer colours** in the window (or run
 `LibreFlux.exe unlock`), approve the administrator prompt, then restart
@@ -78,7 +83,9 @@ down and click **Open Anyway**.
 
 LibreFlux lives in the menu bar, and **Run on startup** in its window starts it
 when you log in. To update, click **Check updates** in its window and download
-the new version the same way. If you use Night Shift as well, the two add up,
+the new version the same way. When it starts, it adds a `libreflux` command for
+terminals: a link in `~/.local/bin`, which it adds to your `PATH` in `~/.zshrc`
+if nothing there mentions that folder yet. If you use Night Shift as well, the two add up,
 so turn one of them off.
 
 ## Uninstall
@@ -89,10 +96,12 @@ Quit LibreFlux (which puts your own Night Light settings back), remove it from
 the app launcher and from startup, and delete the AppImage:
 
 ```sh
-~/.local/bin/LibreFlux.AppImage quit
-~/.local/bin/LibreFlux.AppImage uninstall
+libreflux quit
+libreflux uninstall
 rm ~/.local/bin/LibreFlux.AppImage
 ```
+
+`uninstall` also removes the `libreflux` command.
 
 To also delete your LibreFlux settings:
 
@@ -104,7 +113,8 @@ rm -rf ~/.config/libreflux ~/.local/state/libreflux
 
 Quit LibreFlux from its tray icon, then delete `LibreFlux.exe`. If you
 installed it, remove it from **Settings > Apps > Installed apps** instead (or
-run `LibreFlux.exe uninstall`). Your settings are in `%APPDATA%\libreflux`.
+run `libreflux uninstall`, which also removes the `libreflux` command). Your
+settings are in `%APPDATA%\libreflux`.
 
 ### macOS
 
@@ -213,10 +223,14 @@ libreflux uninstall     undo `install`
 libreflux unlock        Windows only: allow warmer colours (asks for administrator permission)
 ```
 
-With the AppImage, use `~/.local/bin/LibreFlux.AppImage` in place of
-`libreflux`; on Windows, `LibreFlux.exe`; on macOS,
-`/Applications/LibreFlux.app/Contents/MacOS/libreflux`. On Windows and macOS,
-running it with no command opens the settings window.
+LibreFlux sets up the `libreflux` command each time it starts, without
+administrator permission: a link in `~/.local/bin` on Linux (AppImage) and
+macOS (if nothing in your shell's startup files mentions that folder, it adds
+it to your `PATH` in `~/.bashrc`, or `~/.zshrc` on macOS), and a script in a
+folder on your `PATH` on Windows. Updates keep it pointing at the new
+version. It works in terminals opened after that (on some Linux systems, only
+once you've logged in again). On Windows and macOS, running it with no command
+opens the settings window.
 To bind a key, add a custom keyboard shortcut in your desktop's settings that
 runs `LibreFlux.AppImage toggle`.
 
@@ -227,8 +241,10 @@ runs `LibreFlux.AppImage toggle`.
 | `~/.config/libreflux/config.toml` | Settings (plain TOML, safe to edit by hand) |
 | `$XDG_RUNTIME_DIR/libreflux/` | Pause state and live previews (cleared at logout) |
 | `~/.local/state/libreflux/{gnome,kde}-night-light-backup.toml` | Your original Night Light settings, restored on quit |
+| `~/.local/bin/libreflux` | The `libreflux` command (a link to the AppImage, or to the app on macOS) |
 | `%APPDATA%\libreflux\config.toml` | Settings on Windows |
 | `%LOCALAPPDATA%\libreflux\` | Pause state and live previews on Windows |
+| `%LOCALAPPDATA%\Programs\LibreFlux\bin\libreflux.cmd` | The `libreflux` command on Windows (its folder is added to your `PATH`) |
 | `~/Library/Application Support/libreflux/config.toml` | Settings on macOS |
 | `~/Library/Caches/libreflux/` | Pause state and live previews on macOS |
 | `~/Library/LaunchAgents/io.github.think_ly.LibreFlux.plist` | Starts LibreFlux at login on macOS |
