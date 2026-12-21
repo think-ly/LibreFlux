@@ -1,4 +1,5 @@
-//! Gives the Windows build its icon (shown in Explorer, the Start menu and
+//! Sets `cfg(freedesktop)` for Linux and the BSDs (unix, but not macOS), and
+//! gives the Windows build its icon (shown in Explorer, the Start menu and
 //! Installed apps), using MinGW's windres
 
 use std::env;
@@ -7,6 +8,13 @@ use std::process::Command;
 
 fn main() {
     println!("cargo:rerun-if-changed=assets/io.github.think_ly.LibreFlux.ico");
+    println!("cargo::rustc-check-cfg=cfg(freedesktop)");
+    let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if env::var("CARGO_CFG_TARGET_FAMILY").is_ok_and(|f| f.split(',').any(|f| f == "unix"))
+        && os != "macos"
+    {
+        println!("cargo:rustc-cfg=freedesktop");
+    }
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }

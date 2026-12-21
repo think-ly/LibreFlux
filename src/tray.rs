@@ -1,10 +1,14 @@
 //! The background service: a tray icon plus the loop that keeps the screen
 //! at the scheduled colour
 
-#[cfg(unix)]
+#[cfg(freedesktop)]
 mod sni;
-#[cfg(unix)]
+#[cfg(freedesktop)]
 use sni as ui;
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(target_os = "macos")]
+use mac as ui;
 #[cfg(windows)]
 mod win;
 #[cfg(windows)]
@@ -120,6 +124,14 @@ pub fn status_line(t: &Target) -> String {
 /// Run the tray and the colour loop until Quit; returns an error if another
 /// instance is already running or no supported night light is available
 pub fn run() -> io::Result<()> {
+    // AppKit needs the main thread
+    #[cfg(target_os = "macos")]
+    return ui::run_app(serve);
+    #[cfg(not(target_os = "macos"))]
+    serve()
+}
+
+fn serve() -> io::Result<()> {
     let _lock = single_instance_lock()?;
     #[cfg(windows)]
     crate::update::clean_up();

@@ -45,7 +45,7 @@ const PREVIEW_EVERY: Duration = Duration::from_millis(80);
 
 /// `WAYLAND_DISPLAY` as it was before the window gave it up, for processes
 /// that still want it
-#[cfg(unix)]
+#[cfg(freedesktop)]
 pub static WAYLAND_DISPLAY: std::sync::OnceLock<std::ffi::OsString> = std::sync::OnceLock::new();
 
 /// Open the settings window, in the screen corner nearest the tray icon;
@@ -74,7 +74,7 @@ pub fn run(updated: bool) -> eframe::Result {
 
     // Use X11 (XWayland): Wayland doesn't let apps stay on top or position
     // their own windows
-    #[cfg(unix)]
+    #[cfg(freedesktop)]
     if std::env::var_os("DISPLAY").is_some() {
         if let Some(d) = std::env::var_os("WAYLAND_DISPLAY") {
             let _ = WAYLAND_DISPLAY.set(d);
@@ -102,7 +102,7 @@ pub fn run(updated: bool) -> eframe::Result {
             .with_min_inner_size([420.0, 300.0])
             .with_window_level(window_level(cfg.always_on_top))
             .with_icon(app_icon(128)),
-        #[cfg(windows)]
+        #[cfg(not(freedesktop))]
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
@@ -334,7 +334,7 @@ struct SettingsApp {
     backend: Option<String>,
     backend_checked: Instant,
     /// Whether the desktop has a night light (otherwise it's gamma)
-    #[cfg(unix)]
+    #[cfg(freedesktop)]
     night_light: bool,
     /// The user had Windows allow warmer colours from this window
     #[cfg(windows)]
@@ -379,7 +379,7 @@ impl SettingsApp {
             auto_hide_armed: false,
             backend: tray::backend_name(),
             backend_checked: Instant::now(),
-            #[cfg(unix)]
+            #[cfg(freedesktop)]
             night_light: crate::backend::has_night_light(),
             #[cfg(windows)]
             unlocked: false,
@@ -527,7 +527,7 @@ impl SettingsApp {
                 });
                 #[cfg(windows)]
                 let asking = self.restart_popup;
-                #[cfg(unix)]
+                #[cfg(not(windows))]
                 let asking = false;
                 let enabled = self.cfg.auto_hide
                     && self.auto_hide_armed
@@ -705,7 +705,7 @@ impl SettingsApp {
     /// "Check updates", then how the check and the update itself are going
     fn update_button(&mut self, ui: &mut Ui) {
         // Not in a package from a store, which does the updating
-        #[cfg(unix)]
+        #[cfg(freedesktop)]
         if crate::desktop::sandboxed() {
             return;
         }
@@ -774,7 +774,7 @@ impl SettingsApp {
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            #[cfg(unix)]
+            #[cfg(freedesktop)]
             {
                 ui.label(RichText::new("Method:").weak());
                 if !self.night_light {
@@ -1233,10 +1233,15 @@ fn detect_12h() -> bool {
     crate::win::locale_uses_12h()
 }
 
+#[cfg(target_os = "macos")]
+fn detect_12h() -> bool {
+    crate::mac::locale_uses_12h()
+}
+
 /// Does this desktop/region use a 12-hour clock? GNOME's own clock setting
 /// wins (it follows the region unless the user changed it); otherwise ask the
 /// locale whether its time format has an AM/PM marker
-#[cfg(unix)]
+#[cfg(freedesktop)]
 fn detect_12h() -> bool {
     let run = |cmd: &str, args: &[&str]| {
         std::process::Command::new(cmd)

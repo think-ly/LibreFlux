@@ -1,5 +1,5 @@
-//! LibreFlux: a f.lux-style screen colour scheduler for Linux desktops and
-//! Windows
+//! LibreFlux: a f.lux-style screen colour scheduler for Linux desktops,
+//! Windows and macOS
 
 // No console window on Windows
 #![cfg_attr(windows, windows_subsystem = "windows")]
@@ -7,9 +7,11 @@
 mod backend;
 mod colour;
 mod config;
-#[cfg(unix)]
+#[cfg(freedesktop)]
 mod desktop;
 mod gui;
+#[cfg(target_os = "macos")]
+mod mac;
 mod panel;
 mod schedule;
 mod sun;
@@ -17,13 +19,15 @@ mod tray;
 mod update;
 #[cfg(windows)]
 mod win;
-#[cfg(unix)]
+#[cfg(freedesktop)]
 mod x11;
 mod zip;
 
+#[cfg(target_os = "macos")]
+use mac::{desktop, screen};
 #[cfg(windows)]
 use win::{desktop, screen};
-#[cfg(unix)]
+#[cfg(freedesktop)]
 use x11 as screen;
 
 use std::process::ExitCode;
@@ -56,7 +60,7 @@ const WINDOWS_USAGE: &str =
                   permission; restart Windows afterwards)";
 
 fn main() -> ExitCode {
-    #[cfg(unix)]
+    #[cfg(freedesktop)]
     desktop::keep_mount_to_self();
     let args: Vec<String> = std::env::args().skip(1).collect();
     #[cfg(windows)]
@@ -67,15 +71,15 @@ fn main() -> ExitCode {
         win::attach_console();
     }
     let result: Result<(), String> = match args.first().map(String::as_str) {
-        // Opening LibreFlux from the Start menu shows the window (which
-        // starts the background part too)
-        #[cfg(windows)]
+        // Opening LibreFlux from the Start menu or Finder shows the window
+        // (which starts the background part too)
+        #[cfg(not(freedesktop))]
         None => gui::run(false).map_err(|e| e.to_string()),
         #[cfg(windows)]
         Some("unlock") => backend::windows_gamma::unlock_full_range()
             .map(|()| println!("Done. Restart Windows for it to take effect."))
             .map_err(|e| e.to_string()),
-        #[cfg(unix)]
+        #[cfg(freedesktop)]
         None => tray::run().map_err(|e| e.to_string()),
         Some("run") => tray::run().map_err(|e| e.to_string()),
         // "settings updated" is how an update reopens the window
@@ -179,10 +183,12 @@ fn install() -> Result<(), String> {
         desktop::set_autostart(false).map_err(|e| e.to_string())?;
     }
     desktop::install().map_err(|e| e.to_string())?;
-    #[cfg(unix)]
+    #[cfg(freedesktop)]
     let place = "your app launcher and will start when you log in";
     #[cfg(windows)]
     let place = "the Start menu and will start when you sign in";
+    #[cfg(target_os = "macos")]
+    let place = "set to start when you log in";
     println!(
         "LibreFlux is in {place}.\n\
          Run `{} uninstall` to remove it.",

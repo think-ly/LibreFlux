@@ -10,29 +10,32 @@
 //!   KDE Plasma on Wayland when gamma is forced)
 //! - [`x11_gamma`]: display gamma on X11 sessions
 //! - [`windows_gamma`]: display gamma on Windows, as f.lux does it
+//! - [`mac_gamma`]: display gamma on macOS, as f.lux does it
 
-#[cfg(unix)]
+#[cfg(freedesktop)]
 pub mod gnome;
-#[cfg(unix)]
+#[cfg(freedesktop)]
 pub mod hyprland;
-#[cfg(unix)]
+#[cfg(freedesktop)]
 mod kconfig;
-#[cfg(unix)]
+#[cfg(freedesktop)]
 pub mod kde;
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
+pub mod mac_gamma;
+#[cfg(freedesktop)]
 pub mod mutter_gamma;
-#[cfg(unix)]
+#[cfg(freedesktop)]
 pub mod overlay;
 mod ramp;
-#[cfg(unix)]
+#[cfg(freedesktop)]
 pub mod wayland_gamma;
 #[cfg(windows)]
 pub mod windows_gamma;
-#[cfg(unix)]
+#[cfg(freedesktop)]
 pub mod x11_gamma;
 
 use std::io;
-#[cfg(unix)]
+#[cfg(freedesktop)]
 use std::process::Command;
 
 use crate::colour::{MIN_TEMP, NEUTRAL_TEMP};
@@ -56,14 +59,14 @@ pub trait Backend {
 
     /// Whether this sets the same ramps the desktop's night light does, so
     /// it simply overrides it
-    #[cfg(unix)]
+    #[cfg(freedesktop)]
     fn replaces_night_light(&self) -> bool {
         false
     }
 
     /// The desktop's night light was just changed and may be fading for a
     /// few seconds, writing ramps as it goes
-    #[cfg(unix)]
+    #[cfg(freedesktop)]
     fn night_light_changed(&mut self) {}
 
     /// The warmest colour the system lets this reach, when that's short of
@@ -97,7 +100,7 @@ pub trait Backend {
 /// light on, frozen at the colour it had: turning it off would start a
 /// seconds-long fade that fights the new ramps, and frozen it never writes
 /// them again; an overlay, which would stack on top, turns it off instead
-#[cfg(unix)]
+#[cfg(freedesktop)]
 struct Exclusive {
     gamma: Box<dyn Backend>,
     native: Box<dyn Backend>,
@@ -105,7 +108,7 @@ struct Exclusive {
     frozen: bool,
 }
 
-#[cfg(unix)]
+#[cfg(freedesktop)]
 impl Exclusive {
     fn new(mut gamma: Box<dyn Backend>, mut native: Box<dyn Backend>) -> Self {
         let freeze = gamma.replaces_night_light();
@@ -124,7 +127,7 @@ impl Exclusive {
     }
 }
 
-#[cfg(unix)]
+#[cfg(freedesktop)]
 impl Backend for Exclusive {
     fn name(&self) -> &'static str {
         self.gamma.name()
@@ -180,7 +183,7 @@ impl Backend for Exclusive {
     }
 }
 
-#[cfg(unix)]
+#[cfg(freedesktop)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Gnome,
@@ -192,7 +195,7 @@ pub enum Kind {
     X11Gamma,
 }
 
-#[cfg(unix)]
+#[cfg(freedesktop)]
 impl Kind {
     fn from_name(name: &str) -> Option<Self> {
         Some(match name {
@@ -224,7 +227,7 @@ impl Kind {
 }
 
 /// What the session looks like, for choosing a backend
-#[cfg(unix)]
+#[cfg(freedesktop)]
 pub struct Session {
     pub desktop: String,
     pub hyprland: bool,
@@ -233,7 +236,7 @@ pub struct Session {
     pub has_service: Box<dyn Fn(&str) -> bool>,
 }
 
-#[cfg(unix)]
+#[cfg(freedesktop)]
 impl Session {
     fn current() -> Self {
         let env = |k: &str| std::env::var_os(k).is_some();
@@ -276,7 +279,7 @@ impl Session {
 
 /// Backends to try for `session`, best first; desktops with their own night
 /// light use it; otherwise LibreFlux sets the display's gamma itself
-#[cfg(unix)]
+#[cfg(freedesktop)]
 pub fn candidates(session: &Session) -> Vec<Kind> {
     if session.is_kde() {
         vec![Kind::Kde]
@@ -294,7 +297,7 @@ pub fn candidates(session: &Session) -> Vec<Kind> {
 }
 
 /// The night light services running in a desktop LibreFlux doesn't know
-#[cfg(unix)]
+#[cfg(freedesktop)]
 fn night_lights(session: &Session) -> Vec<Kind> {
     let mut list = Vec::new();
     if (session.has_service)("org.gnome.SettingsDaemon.Color") {
@@ -308,7 +311,7 @@ fn night_lights(session: &Session) -> Vec<Kind> {
 
 /// Ways to set the display's gamma (or the nearest thing) in `session`,
 /// best first, for when gamma is forced
-#[cfg(unix)]
+#[cfg(freedesktop)]
 pub fn gamma_candidates(session: &Session) -> Vec<Kind> {
     let mut list = Vec::new();
     if session.is_gnome() || (session.has_service)("org.gnome.Mutter.DisplayConfig") {
@@ -328,20 +331,21 @@ pub fn gamma_candidates(session: &Session) -> Vec<Kind> {
 
 /// Whether this desktop has a night light of its own, so that the choice of
 /// method matters
-#[cfg(unix)]
+#[cfg(freedesktop)]
 pub fn has_night_light() -> bool {
     candidates(&Session::current())
         .first()
         .is_some_and(|k| matches!(k, Kind::Gnome | Kind::Kde | Kind::Hyprland))
 }
 
-#[cfg(windows)]
+/// Neither Windows nor macOS lets apps drive its night light
+#[cfg(not(freedesktop))]
 pub fn has_night_light() -> bool {
     false
 }
 
 /// The desktop night light to switch off while gamma is forced
-#[cfg(unix)]
+#[cfg(freedesktop)]
 fn native_night_light(session: &Session) -> Option<Kind> {
     if session.is_kde() {
         Some(Kind::Kde)
@@ -355,7 +359,7 @@ fn native_night_light(session: &Session) -> Option<Kind> {
 /// Pick the backend for this session and `method`; `LIBREFLUX_BACKEND`
 /// forces one (gnome, kde, hyprland, gnome-gamma, wayland-gamma, overlay,
 /// x11-gamma); if gamma can't be set here, the night light is used instead
-#[cfg(unix)]
+#[cfg(freedesktop)]
 pub fn detect(method: Method) -> io::Result<Box<dyn Backend>> {
     let forced = std::env::var("LIBREFLUX_BACKEND")
         .unwrap_or_default()
@@ -404,6 +408,12 @@ pub fn detect(_method: Method) -> io::Result<Box<dyn Backend>> {
     windows_gamma::WindowsGamma::new().map(|b| Box::new(b) as Box<dyn Backend>)
 }
 
+/// macOS has no public Night Shift API, so it's always gamma
+#[cfg(target_os = "macos")]
+pub fn detect(_method: Method) -> io::Result<Box<dyn Backend>> {
+    mac_gamma::MacGamma::new().map(|b| Box::new(b) as Box<dyn Backend>)
+}
+
 /// Clamp to what night lights accept and round to 10 K: finer steps aren't
 /// visible and just cause churn
 pub fn round_temp(temp: u32) -> u32 {
@@ -411,16 +421,16 @@ pub fn round_temp(temp: u32) -> u32 {
 }
 
 /// Runs external commands; real backends use [`System`]; tests record calls
-#[cfg(unix)]
+#[cfg(freedesktop)]
 pub trait Run {
     /// Run a program, returning trimmed stdout, or an error with stderr
     fn run(&mut self, prog: &str, args: &[&str]) -> io::Result<String>;
 }
 
-#[cfg(unix)]
+#[cfg(freedesktop)]
 pub struct System;
 
-#[cfg(unix)]
+#[cfg(freedesktop)]
 impl Run for System {
     fn run(&mut self, prog: &str, args: &[&str]) -> io::Result<String> {
         let out = Command::new(prog).args(args).output()?;
@@ -435,7 +445,7 @@ impl Run for System {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, freedesktop))]
 mod tests {
     use super::*;
 
@@ -511,7 +521,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, freedesktop))]
 pub mod testing {
     use super::*;
 

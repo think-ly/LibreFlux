@@ -8,11 +8,14 @@
 //! - Other X11 desktops (Xfce, MATE, Cinnamon...): the edge a panel takes
 //!   space from, from the usable area the window manager publishes
 //! - Windows: the taskbar's edge
+//! - macOS: the menu bar, top right
 
-#[cfg(unix)]
+#[cfg(freedesktop)]
 use std::process::Command;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+// macOS only ever uses the top right
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub enum Corner {
     // Windows never puts the tray top-left
     #[cfg_attr(windows, allow(dead_code))]
@@ -56,6 +59,11 @@ pub fn corner_position(area: Monitor, w: f32, h: f32, gap: f32, corner: Corner) 
     (x.max(area.x as f32), y.max(area.y as f32))
 }
 
+#[cfg(target_os = "macos")]
+pub fn tray_corner() -> Corner {
+    Corner::TopRight
+}
+
 #[cfg(windows)]
 pub fn tray_corner() -> Corner {
     use windows_sys::Win32::UI::Shell::{
@@ -76,7 +84,7 @@ pub fn tray_corner() -> Corner {
     })
 }
 
-#[cfg(unix)]
+#[cfg(freedesktop)]
 pub fn tray_corner() -> Corner {
     let desktop = std::env::var("XDG_CURRENT_DESKTOP")
         .unwrap_or_default()
@@ -94,14 +102,14 @@ pub fn tray_corner() -> Corner {
     }
 }
 
-#[cfg(unix)]
+#[cfg(freedesktop)]
 fn panel_edge() -> Option<Edge> {
     let display = crate::screen::Display::connect()?;
     let mon = display.primary_monitor()?;
     reserved_edge(mon, display.work_area(mon))
 }
 
-#[cfg(unix)]
+#[cfg(freedesktop)]
 /// The edge of `mon` that panels keep out of `area`; top first, as desktops
 /// with two panels (MATE) put the tray on the top one
 fn reserved_edge(mon: Monitor, area: Monitor) -> Option<Edge> {
@@ -120,7 +128,7 @@ fn reserved_edge(mon: Monitor, area: Monitor) -> Option<Edge> {
     }
 }
 
-#[cfg(unix)]
+#[cfg(freedesktop)]
 fn gsettings(args: &[&str]) -> Option<String> {
     let out = Command::new("gsettings").args(args).output().ok()?;
     out.status
@@ -128,7 +136,7 @@ fn gsettings(args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-#[cfg(unix)]
+#[cfg(freedesktop)]
 fn gnome() -> Option<Corner> {
     let enabled = gsettings(&["get", "org.gnome.shell", "enabled-extensions"]).unwrap_or_default();
     if enabled.contains("dash-to-panel@jderose9.github.com") {
@@ -159,6 +167,7 @@ fn gnome() -> Option<Corner> {
     })
 }
 
+#[cfg(not(target_os = "macos"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Edge {
     Top,
@@ -167,7 +176,7 @@ enum Edge {
     Right,
 }
 
-#[cfg(unix)]
+#[cfg(freedesktop)]
 /// The first TOP/BOTTOM/LEFT/RIGHT in a Dash to Panel setting value
 fn first_edge(value: &str) -> Option<Edge> {
     let v = value.to_ascii_uppercase();
@@ -185,6 +194,7 @@ fn first_edge(value: &str) -> Option<Edge> {
 
 /// Where the tray sits on a panel along `edge`: at the right end of a
 /// horizontal panel, at the bottom of a vertical one
+#[cfg(not(target_os = "macos"))]
 fn edge_corner(edge: Edge) -> Corner {
     match edge {
         Edge::Top => Corner::TopRight,
@@ -194,13 +204,13 @@ fn edge_corner(edge: Edge) -> Corner {
     }
 }
 
-#[cfg(unix)]
+#[cfg(freedesktop)]
 fn kde() -> Option<Corner> {
     let path = dirs::config_dir()?.join("plasma-org.kde.plasma.desktop-appletsrc");
     kde_corner(&std::fs::read_to_string(path).ok()?)
 }
 
-#[cfg(unix)]
+#[cfg(freedesktop)]
 /// Find the panel containing the system tray in a Plasma applets config,
 /// and map its edge (`location`: 3 top, 4 bottom, 5 left, 6 right)
 fn kde_corner(config: &str) -> Option<Corner> {
@@ -254,7 +264,7 @@ fn kde_corner(config: &str) -> Option<Corner> {
     Some(edge_corner(edge))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, freedesktop))]
 mod tests {
     use super::*;
 

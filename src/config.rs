@@ -279,7 +279,7 @@ pub fn runtime_dir() -> PathBuf {
         .join("libreflux")
 }
 
-#[cfg(unix)]
+#[cfg(freedesktop)]
 pub fn state_dir() -> PathBuf {
     dirs::state_dir()
         .or_else(dirs::data_local_dir)

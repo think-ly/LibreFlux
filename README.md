@@ -2,7 +2,7 @@
 
 # LibreFlux
 
-A small f.lux-style screen colour scheduler for Linux and Windows. It gradually warms your
+A small f.lux-style screen colour scheduler for Linux, Windows and macOS. It gradually warms your
 screen through the evening, up to a limit you choose, and back to normal in the
 morning. It runs from a tray icon, and you set it up in a simple settings
 window with a 24-hour preview graph.
@@ -65,6 +65,22 @@ colours, click **Allow warmer colours** in the window (or run
 `LibreFlux.exe unlock`), approve the administrator prompt, then restart
 Windows. f.lux asks for the same change.
 
+### macOS
+
+Download `LibreFlux-macOS.zip` from the
+[latest release](https://github.com/think-ly/LibreFlux/releases/latest), open
+it, and drag **LibreFlux** to your **Applications** folder. It runs on Apple
+silicon and Intel Macs with macOS 11 or later.
+
+The app isn't notarised by Apple, so macOS blocks it the first time. Open it,
+choose **Done**, then go to **System Settings > Privacy & Security**, scroll
+down and click **Open Anyway**.
+
+LibreFlux lives in the menu bar, and **Run on startup** in its window starts it
+when you log in. To update, click **Check updates** in its window and download
+the new version the same way. If you use Night Shift as well, the two add up,
+so turn one of them off.
+
 ## Uninstall
 
 ### Linux
@@ -89,6 +105,18 @@ rm -rf ~/.config/libreflux ~/.local/state/libreflux
 Quit LibreFlux from its tray icon, then delete `LibreFlux.exe`. If you
 installed it, remove it from **Settings > Apps > Installed apps** instead (or
 run `LibreFlux.exe uninstall`). Your settings are in `%APPDATA%\libreflux`.
+
+### macOS
+
+Quit LibreFlux from its menu bar icon, turn off **Run on startup** first if
+it's on (or run the command below), then move **LibreFlux** from Applications
+to the Bin:
+
+```sh
+/Applications/LibreFlux.app/Contents/MacOS/libreflux uninstall
+```
+
+Your settings are in `~/Library/Application Support/libreflux`.
 
 ## NixOS
 
@@ -138,6 +166,7 @@ programs.appimage = { enable = true; binfmt = true; };
 - **GNOME**: double-click to open the settings window; click once for a menu.
   (Ubuntu's AppIndicator extension decides this, not LibreFlux.)
 - **Windows**: click to open the settings window; right-click for a menu.
+- **macOS**: click the menu bar icon for the menu.
 
 ## Requirements
 
@@ -150,6 +179,7 @@ programs.appimage = { enable = true; binfmt = true; };
 | **Sway, niri, river, labwc and other wlroots-style compositors** | Display gamma (`wlr-gamma-control`) | The same |
 | **Other X11 desktops** | Display gamma (RandR) | The same |
 | **Windows 10 and 11** | Display gamma (GDI gamma ramps), like f.lux | The same |
+| **macOS 11 or later** | Display gamma (Core Graphics transfer tables), like f.lux | The same |
 
 The overlay tints dark areas slightly, which true gamma changes don't. If
 gamma can't be set, LibreFlux falls back to the night light; the window shows
@@ -184,8 +214,9 @@ libreflux unlock        Windows only: allow warmer colours (asks for administrat
 ```
 
 With the AppImage, use `~/.local/bin/LibreFlux.AppImage` in place of
-`libreflux`; on Windows, `LibreFlux.exe`. On Windows, running it with no
-command opens the settings window.
+`libreflux`; on Windows, `LibreFlux.exe`; on macOS,
+`/Applications/LibreFlux.app/Contents/MacOS/libreflux`. On Windows and macOS,
+running it with no command opens the settings window.
 To bind a key, add a custom keyboard shortcut in your desktop's settings that
 runs `LibreFlux.AppImage toggle`.
 
@@ -198,6 +229,9 @@ runs `LibreFlux.AppImage toggle`.
 | `~/.local/state/libreflux/{gnome,kde}-night-light-backup.toml` | Your original Night Light settings, restored on quit |
 | `%APPDATA%\libreflux\config.toml` | Settings on Windows |
 | `%LOCALAPPDATA%\libreflux\` | Pause state and live previews on Windows |
+| `~/Library/Application Support/libreflux/config.toml` | Settings on macOS |
+| `~/Library/Caches/libreflux/` | Pause state and live previews on macOS |
+| `~/Library/LaunchAgents/io.github.think_ly.LibreFlux.plist` | Starts LibreFlux at login on macOS |
 
 ## Building
 
@@ -205,11 +239,19 @@ runs `LibreFlux.AppImage toggle`.
 cargo build --release              # target/release/libreflux
 ./packaging/build-appimage.sh      # dist/LibreFlux-x86_64.AppImage
 ./packaging/build-windows.sh       # dist/LibreFlux.exe (cross-compiled)
+./packaging/build-macos.sh         # dist/LibreFlux-macOS.zip
 ```
 
 The Windows build needs MinGW-w64 (`sudo apt install mingw-w64`) and the Rust
 target (`rustup target add x86_64-pc-windows-gnu`). It can also be built on
 Windows with `cargo build --release`.
+
+The macOS build makes one app for Apple silicon and Intel Macs. It needs both
+Rust targets (`rustup target add aarch64-apple-darwin x86_64-apple-darwin`),
+and either a Mac with Xcode's command line tools (`xcode-select --install`), or
+on Linux: [zig](https://ziglang.org/download/), `cargo install --locked
+cargo-zigbuild apple-codesign`, and a macOS SDK in `~/.local/share/macos-sdk`
+(or set `SDKROOT`).
 
 The AppImage script downloads `appimagetool` the first time it runs (to
 `packaging/.tools/`). LibreFlux itself never uses the network.

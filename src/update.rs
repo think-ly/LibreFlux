@@ -21,10 +21,13 @@ const RELEASES: &str = match option_env!("LIBREFLUX_RELEASES") {
     None => "https://github.com/think-ly/LibreFlux/releases",
 };
 
-#[cfg(unix)]
+#[cfg(freedesktop)]
 const ASSET: &str = "LibreFlux-x86_64.AppImage";
 #[cfg(windows)]
 const ASSET: &str = "LibreFlux.exe";
+/// Not updated in place yet: the window links to the download instead
+#[cfg(target_os = "macos")]
+const ASSET: &str = "LibreFlux-macOS.zip";
 
 /// Far above any real release
 const MAX_SIZE: u64 = 200 * 1024 * 1024;
@@ -94,14 +97,17 @@ pub fn run() -> Result<(), String> {
 /// The file to replace when updating, if that's how this copy updates (not
 /// when it came from a package or was built from source)
 fn own_file() -> Option<PathBuf> {
-    #[cfg(unix)]
-    match desktop::packaging() {
+    #[cfg(freedesktop)]
+    let file = match desktop::packaging() {
         // The file itself rather than a link to it
         desktop::Packaging::AppImage(p) if cfg!(target_arch = "x86_64") => p.canonicalize().ok(),
         _ => None,
-    }
+    };
     #[cfg(windows)]
-    Some(desktop::self_path())
+    let file = Some(desktop::self_path());
+    #[cfg(target_os = "macos")]
+    let file = None;
+    file
 }
 
 pub fn can_install() -> bool {
@@ -216,7 +222,7 @@ fn hand_over_to(new: &Path, target: &Path) -> Result<(), String> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(File::create(&log).map_err(failed)?);
-    #[cfg(unix)]
+    #[cfg(freedesktop)]
     if let Some(display) = gui::WAYLAND_DISPLAY.get() {
         cmd.env("WAYLAND_DISPLAY", display);
     }
@@ -300,7 +306,13 @@ pub fn clean_up() {
 pub fn open_page() {
     let page = format!("{RELEASES}/latest");
     #[cfg(unix)]
-    if let Err(e) = Command::new("xdg-open").arg(&page).spawn() {
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    #[cfg(unix)]
+    if let Err(e) = Command::new(opener).arg(&page).spawn() {
         eprintln!("libreflux: couldn't open {page}: {e}");
     }
     #[cfg(windows)]

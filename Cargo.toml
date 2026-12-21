@@ -2,7 +2,7 @@
 name = "libreflux"
 version = "0.0.3"
 edition = "2024"
-description = "A f.lux-style screen colour scheduler for Linux desktops and Windows"
+description = "A f.lux-style screen colour scheduler for Linux desktops, Windows and macOS"
 license = "MIT OR Apache-2.0"
 readme = "README.md"
 keywords = ["night-light", "gnome", "kde", "blue-light", "flux"]
@@ -20,7 +20,7 @@ toml = "1.2.3"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 
-[target.'cfg(unix)'.dependencies]
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 ksni = { version = "0.3.8", default-features = false, features = ["async-io", "blocking"] }
 smithay-client-toolkit = { version = "0.19.2", default-features = false }
 wayland-client = { version = "0.31.15", default-features = false }
@@ -44,6 +44,50 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_HiDpi",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Metal through wgpu, rather than macOS's deprecated OpenGL
+eframe = { version = "0.38.0", default-features = false, features = ["wgpu"] }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSApplication",
+    "NSBitmapImageRep",
+    "NSButton",
+    "NSCell",
+    "NSControl",
+    "NSGraphics",
+    "NSImage",
+    "NSImageRep",
+    "NSMenu",
+    "NSMenuItem",
+    "NSResponder",
+    "NSRunningApplication",
+    "NSScreen",
+    "NSStatusBar",
+    "NSStatusBarButton",
+    "NSStatusItem",
+    "NSView",
+    "NSWindow",
+] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = [
+    "std",
+    "CGDirectDisplay",
+    "CGDisplayConfiguration",
+    "CGError",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSDate",
+    "NSDateFormatter",
+    "NSFormatter",
+    "NSGeometry",
+    "NSLocale",
+    "NSObject",
+    "NSString",
+    "NSTimer",
 ] }
 
 # Small over fast: nothing here is heavy work, and it nearly halves the size
