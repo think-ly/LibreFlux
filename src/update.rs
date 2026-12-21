@@ -27,7 +27,7 @@ const ASSET: &str = "LibreFlux-x86_64.AppImage";
 const ASSET: &str = "LibreFlux.exe";
 /// Not updated in place yet: the window links to the download instead
 #[cfg(target_os = "macos")]
-const ASSET: &str = "LibreFlux-macOS.zip";
+const ASSET: &str = "LibreFlux-macOS.dmg";
 
 /// Far above any real release
 const MAX_SIZE: u64 = 200 * 1024 * 1024;
@@ -250,23 +250,39 @@ pub fn upgrade(target: &Path) -> Result<(), String> {
     }
 
     let (running, window) = (tray::is_running(), gui::is_open());
-    gui::request_quit()
-        .and_then(|()| gui::request_close())
-        .map_err(|e| format!("couldn't ask the old version to quit: {e}"))?;
-    let asked = Instant::now();
-    while tray::is_running() || gui::is_open() {
-        if asked.elapsed() > QUIT_WITHIN {
-            return Err("the old version didn't quit; quit it to start the new one".into());
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
     if running {
-        tray::ensure_running();
+        // Started first, the new version takes over the moment the old one
+        // lets go, so the colour barely changes (and not at all from 0.0.4,
+        // which leaves it as it is)
+        let since = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
+        let token = format!("{}-{}", std::process::id(), since.as_nanos());
+        tray::start_taking_over(target, &token)
+            .map_err(|e| format!("couldn't start the new version: {e}"))?;
+        wait_for(|| tray::taking_over(&token)).map_err(|()| "the new version didn't start")?;
+        gui::request_hand_over(&token)
+            .and_then(|()| gui::request_close())
+            .map_err(|e| format!("couldn't ask the old version to quit: {e}"))?;
+        wait_for(|| tray::took_over(&token) && !gui::is_open())
+            .map_err(|()| "the old version didn't quit; quit it to start the new one")?;
+    } else {
+        gui::request_close().map_err(|e| format!("couldn't close the old window: {e}"))?;
+        wait_for(|| !gui::is_open()).map_err(|()| "the old window didn't close")?;
     }
     if window {
         tray::detached(Command::new(target).args(["settings", "updated"]))
             .spawn()
             .map_err(|e| format!("couldn't reopen the window: {e}"))?;
+    }
+    Ok(())
+}
+
+fn wait_for(done: impl Fn() -> bool) -> Result<(), ()> {
+    let asked = Instant::now();
+    while !done() {
+        if asked.elapsed() > QUIT_WITHIN {
+            return Err(());
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
     Ok(())
 }

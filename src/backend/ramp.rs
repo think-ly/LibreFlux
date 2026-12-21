@@ -26,9 +26,31 @@ pub fn ramps(size: usize, temp: u32) -> [Vec<u16>; 3] {
     })
 }
 
+/// Whether ramps whose red and blue end at these values were set by
+/// LibreFlux, one an update took over from or one that crashed, rather than
+/// being a calibration worth putting back
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub fn looks_warm(red_top: u16, blue_top: u16) -> bool {
+    (blue_top as f64) < red_top as f64 * 0.97
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tells_warm_from_calibrated() {
+        let top = |t| {
+            let [r, _, b] = ramps(256, t);
+            (r[255], b[255])
+        };
+        let (r, b) = top(NEUTRAL_TEMP);
+        assert!(!looks_warm(r, b));
+        let (r, b) = top(5000);
+        assert!(looks_warm(r, b));
+        // A calibration that lowers every channel a little
+        assert!(!looks_warm(64000, 63500));
+    }
 
     #[test]
     fn neutral_is_identity() {

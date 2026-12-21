@@ -72,10 +72,11 @@ Windows. f.lux asks for the same change.
 
 ### macOS
 
-Download `LibreFlux-macOS.zip` from the
+Download `LibreFlux-macOS.dmg` from the
 [latest release](https://github.com/think-ly/LibreFlux/releases/latest), open
-it, and drag **LibreFlux** to your **Applications** folder. It runs on Apple
-silicon and Intel Macs with macOS 11 or later.
+it, and drag **LibreFlux** onto **Applications** in the window that appears.
+Then eject the **LibreFlux** disk in Finder's sidebar. It runs on Apple silicon
+and Intel Macs with macOS 11 or later.
 
 The app isn't notarised by Apple, so macOS blocks it the first time. Open it,
 choose **Done**, then go to **System Settings > Privacy & Security**, scroll
@@ -85,8 +86,8 @@ LibreFlux lives in the menu bar, and **Run on startup** in its window starts it
 when you log in. To update, click **Check updates** in its window and download
 the new version the same way. When it starts, it adds a `libreflux` command for
 terminals: a link in `~/.local/bin`, which it adds to your `PATH` in `~/.zshrc`
-if nothing there mentions that folder yet. If you use Night Shift as well, the two add up,
-so turn one of them off.
+if nothing there mentions that folder yet. If you use Night Shift as well, the
+two add up, so turn one of them off.
 
 ## Uninstall
 
@@ -255,7 +256,7 @@ runs `LibreFlux.AppImage toggle`.
 cargo build --release              # target/release/libreflux
 ./packaging/build-appimage.sh      # dist/LibreFlux-x86_64.AppImage
 ./packaging/build-windows.sh       # dist/LibreFlux.exe (cross-compiled)
-./packaging/build-macos.sh         # dist/LibreFlux-macOS.zip
+./packaging/build-macos.sh         # dist/LibreFlux-macOS.dmg
 ```
 
 The Windows build needs MinGW-w64 (`sudo apt install mingw-w64`) and the Rust
@@ -266,8 +267,10 @@ The macOS build makes one app for Apple silicon and Intel Macs. It needs both
 Rust targets (`rustup target add aarch64-apple-darwin x86_64-apple-darwin`),
 and either a Mac with Xcode's command line tools (`xcode-select --install`), or
 on Linux: [zig](https://ziglang.org/download/), `cargo install --locked
-cargo-zigbuild apple-codesign`, and a macOS SDK in `~/.local/share/macos-sdk`
-(or set `SDKROOT`).
+cargo-zigbuild apple-codesign`, xorriso (`sudo apt install xorriso`), and a
+macOS SDK in `~/.local/share/macos-sdk` (or set `SDKROOT`). It makes a disk
+image to drag the app from: a compressed one on a Mac, an uncompressed one on
+Linux.
 
 The AppImage script downloads `appimagetool` the first time it runs (to
 `packaging/.tools/`). LibreFlux itself never uses the network.

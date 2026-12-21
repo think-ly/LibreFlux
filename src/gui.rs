@@ -256,9 +256,31 @@ pub fn request_quit() -> std::io::Result<()> {
     crate::config::write_atomic(&quit_path(), unix_now().to_string().as_bytes())
 }
 
-pub fn quit_requested_since(seen: Option<SystemTime>) -> bool {
+const HAND_OVER: &str = "hand over to";
+
+/// Ask the background service to quit and leave the colour as it is, for the
+/// service started with `token` (an update) to carry on from there; versions
+/// before 0.0.4 put the colour back first, as for any quit
+pub fn request_hand_over(token: &str) -> std::io::Result<()> {
+    crate::config::write_atomic(&quit_path(), format!("{HAND_OVER} {token}").as_bytes())
+}
+
+pub enum QuitRequest {
+    Quit,
+    /// To the service started with this token
+    HandOver(String),
+}
+
+pub fn quit_requested_since(seen: Option<SystemTime>) -> Option<QuitRequest> {
     let m = modified(&quit_path());
-    m.is_some() && m != seen
+    if m.is_none() || m == seen {
+        return None;
+    }
+    let body = std::fs::read_to_string(quit_path()).unwrap_or_default();
+    Some(match body.strip_prefix(HAND_OVER) {
+        Some(token) => QuitRequest::HandOver(token.trim().to_string()),
+        None => QuitRequest::Quit,
+    })
 }
 
 pub fn quit_marker() -> Option<SystemTime> {

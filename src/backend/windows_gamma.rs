@@ -203,10 +203,7 @@ impl WindowsGamma {
                 let mut ramp = Box::new([0u16; 768]);
                 // SAFETY: the buffer is the 3 × 256 array the call fills
                 let ok = unsafe { GetDeviceGammaRamp(dc, ramp.as_mut_ptr().cast()) } != 0;
-                // A warm ramp is probably left over from a crash, not a
-                // calibration worth keeping
-                let warm = (ramp[767] as f64) < ramp[255] as f64 * 0.97;
-                (ok && !warm).then_some(ramp)
+                (ok && !ramp::looks_warm(ramp[255], ramp[767])).then_some(ramp)
             })
             .flatten();
             self.displays.push(Display { name, original });

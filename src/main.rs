@@ -92,7 +92,15 @@ fn main() -> ExitCode {
             .map_err(|e| e.to_string()),
         #[cfg(freedesktop)]
         None => tray::run().map_err(|e| e.to_string()),
-        Some("run") => tray::run().map_err(|e| e.to_string()),
+        Some("run") => {
+            // Not for people: how an update starts the new version
+            if let (Some("--take-over"), Some(token)) =
+                (args.get(1).map(String::as_str), args.get(2))
+            {
+                tray::take_over(token);
+            }
+            tray::run().map_err(|e| e.to_string())
+        }
         // "settings updated" is how an update reopens the window
         Some("settings") => {
             gui::run(args.get(1).is_some_and(|a| a == "updated")).map_err(|e| e.to_string())

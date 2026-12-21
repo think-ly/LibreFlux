@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# Build dist/LibreFlux-macOS.zip: LibreFlux.app for Apple silicon and Intel
-# Macs, on a Mac or on Linux.
+# Build dist/LibreFlux-macOS.dmg: a disk image with LibreFlux.app (for Apple
+# silicon and Intel Macs) to drag to Applications, on a Mac or on Linux.
 #
 # On a Mac, with Xcode's command line tools:
 #   xcode-select --install
 #   rustup target add aarch64-apple-darwin x86_64-apple-darwin
 #
-# On Linux, with zig, cargo-zigbuild, rcodesign and a macOS SDK (set SDKROOT,
-# or put it in ~/.local/share/macos-sdk):
+# On Linux, with zig, cargo-zigbuild, rcodesign, xorriso and a macOS SDK (set
+# SDKROOT, or put it in ~/.local/share/macos-sdk):
 #   rustup target add aarch64-apple-darwin x86_64-apple-darwin
 #   cargo install --locked cargo-zigbuild apple-codesign
+#   sudo apt install xorriso
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -60,14 +61,36 @@ fi
 
 # Apple silicon only runs signed code; without an Apple developer ID this is
 # an ad-hoc signature, so macOS still asks before the first launch
-OUT=dist/LibreFlux-macOS.zip
-rm -f "$OUT"
 if [ "$(uname)" = Darwin ]; then
     codesign --force --sign - "$APP"
-    ditto -c -k --keepParent "$APP" "$OUT"
 else
     rcodesign sign "$APP"
-    # Plain zip keeps the program's permission to run
-    (cd dist && zip -qry -X "$(basename "$OUT")" "$(basename "$APP")")
+fi
+
+# The disk image shows the app next to a link to Applications to drag it to
+OUT=dist/LibreFlux-macOS.dmg
+rm -f "$OUT" dist/LibreFlux-macOS.zip
+STAGE=$(mktemp -d)
+trap 'rm -rf "$STAGE"' EXIT
+cp -R "$APP" "$STAGE/"
+ln -s /Applications "$STAGE/Applications"
+chmod -R u=rwX,go=rX "$STAGE"
+if [ "$(uname)" = Darwin ]; then
+    hdiutil create -quiet -volname LibreFlux -srcfolder "$STAGE" -fs HFS+ \
+        -format UDZO -ov "$OUT"
+else
+    # An ISO 9660 image with an HFS+ copy inside, which is the one macOS
+    # mounts (with the files' permissions and the link)
+    xorriso -as mkisofs -quiet -V LibreFlux -hfsplus -apm-block-size 512 \
+        -R -uid 0 -gid 0 -o "$OUT" "$STAGE"
+    # xorriso puts x86 boot code where the partition map gives the disk's
+    # size; a disk image has no use for it, so give the size
+    hex=$(printf '%08x' $(( $(stat -c %s "$OUT") / 512 )))
+    printf "\\x${hex:0:2}\\x${hex:2:2}\\x${hex:4:2}\\x${hex:6:2}" |
+        dd of="$OUT" bs=1 seek=4 conv=notrunc status=none
+fi
+if grep -qaF -e "$HOME" -e "/Users/$USER" -e "/home/$USER" "$OUT"; then
+    echo "error: the disk image mentions $HOME" >&2
+    exit 1
 fi
 echo "Built $OUT"

@@ -25,6 +25,7 @@ use chrono::{Local, NaiveTime, TimeZone};
 
 use crate::backend;
 use crate::config::{Config, Control, modified, runtime_dir};
+use crate::gui::QuitRequest;
 use crate::schedule::{self, Reason, Target};
 
 /// How often the loop wakes up; short, so previews from the settings window
@@ -131,8 +132,19 @@ pub fn run() -> io::Result<()> {
     serve()
 }
 
+/// Set by `run --take-over TOKEN`: an update started this copy to take over
+/// from the running one
+static TAKE_OVER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+pub fn take_over(token: &str) {
+    let _ = TAKE_OVER.set(token.to_string());
+}
+
 fn serve() -> io::Result<()> {
-    let _lock = single_instance_lock()?;
+    let _lock = match TAKE_OVER.get() {
+        Some(token) => lock_once_free(token)?,
+        None => single_instance_lock()?,
+    };
     #[cfg(windows)]
     crate::update::clean_up();
     let mut backend = backend::detect(Config::load().method)?;
@@ -145,6 +157,12 @@ fn serve() -> io::Result<()> {
     let mut cfg = Config::load();
     let mut control = Control::load();
     let mut target = schedule::target(&cfg, &control, Local::now());
+    // Before anything else, so taking over from an update's old version
+    // leaves the colour off for as short a time as possible
+    let mut applied = None;
+    if target.reason != Reason::Preview && backend.apply(target.temp).is_ok() {
+        applied = Some(Instant::now());
+    }
 
     let mut shown = Shown {
         target,
@@ -162,16 +180,27 @@ fn serve() -> io::Result<()> {
     install_signal_handlers();
 
     let (mut cfg_mtime, mut ctl_mtime) = (modified(&Config::path()), modified(&Control::path()));
-    let mut last_apply = Instant::now() - REASSERT;
+    let mut last_apply = applied.unwrap_or_else(|| Instant::now() - REASSERT);
     let mut last_err: Option<String> = None;
     let mut method = cfg.method;
 
-    // Quit requests from the settings window's Quit button
-    let quit_seen = crate::gui::quit_marker();
+    // Quit requests from the settings window's Quit button, `quit` and
+    // updates
+    let mut quit_seen = crate::gui::quit_marker();
+    let mut keep_colour = false;
 
     while !quit.load(Ordering::SeqCst) && !SIGNALLED.load(Ordering::SeqCst) {
-        if crate::gui::quit_requested_since(quit_seen) {
-            break;
+        match crate::gui::quit_requested_since(quit_seen) {
+            // The request this copy took over from
+            Some(QuitRequest::HandOver(t)) if TAKE_OVER.get() == Some(&t) => {
+                quit_seen = crate::gui::quit_marker();
+            }
+            Some(QuitRequest::HandOver(_)) => {
+                keep_colour = true;
+                break;
+            }
+            Some(QuitRequest::Quit) => break,
+            None => {}
         }
         backend.tick();
         let m = modified(&Config::path());
@@ -249,7 +278,13 @@ fn serve() -> io::Result<()> {
     if let Some(h) = handle {
         h.shutdown();
     }
-    let result = backend.restore();
+    // Handing over, the colour stays for the new version to carry on with
+    // (and any backup of the night light's settings, for it to restore)
+    let result = if keep_colour {
+        Ok(())
+    } else {
+        backend.restore()
+    };
     let _ = fs::remove_file(backend_path());
     result
 }
@@ -298,6 +333,54 @@ fn write_backend_name(name: &str) {
 /// How the background service is changing the colour, if it's running
 pub fn backend_name() -> Option<String> {
     fs::read_to_string(backend_path()).ok()
+}
+
+/// How long a copy started to take over waits for the old one to quit
+const TAKE_OVER_WITHIN: Duration = Duration::from_secs(30);
+
+/// Wait for the running copy to quit, checking often so the colour is back
+/// within milliseconds, then say so with `token`
+fn lock_once_free(token: &str) -> io::Result<File> {
+    let started = Instant::now();
+    crate::config::write_atomic(&taking_over_path(), token.as_bytes())?;
+    loop {
+        match single_instance_lock() {
+            Ok(lock) => {
+                crate::config::write_atomic(&took_over_path(), token.as_bytes())?;
+                return Ok(lock);
+            }
+            Err(e) if started.elapsed() > TAKE_OVER_WITHIN => return Err(e),
+            Err(_) => std::thread::sleep(Duration::from_millis(2)),
+        }
+    }
+}
+
+fn taking_over_path() -> std::path::PathBuf {
+    runtime_dir().join("taking-over")
+}
+
+/// Whether the copy started with `token` is ready, waiting for the running
+/// one to quit
+pub fn taking_over(token: &str) -> bool {
+    fs::read_to_string(taking_over_path()).is_ok_and(|t| t == token)
+}
+
+fn took_over_path() -> std::path::PathBuf {
+    runtime_dir().join("took-over")
+}
+
+/// Whether the copy started with `token` is now the running one
+pub fn took_over(token: &str) -> bool {
+    fs::read_to_string(took_over_path()).is_ok_and(|t| t == token)
+}
+
+/// Start this copy to take over from the running one as soon as it quits
+pub fn start_taking_over(exe: &std::path::Path, token: &str) -> io::Result<()> {
+    let mut cmd = Command::new(exe);
+    cmd.args(["run", "--take-over", token])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null());
+    detached(&mut cmd).spawn().map(drop)
 }
 
 fn single_instance_lock() -> io::Result<File> {

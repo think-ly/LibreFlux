@@ -8,10 +8,12 @@ use x11rb::protocol::randr::{ConnectionExt as _, Crtc};
 use x11rb::rust_connection::RustConnection;
 
 use super::{Backend, ramp, round_temp};
+use crate::colour::NEUTRAL_TEMP;
 
 struct CrtcGamma {
     crtc: Crtc,
     size: usize,
+    /// Put back on quit: what the display had, unless that was LibreFlux's
     original: [Vec<u16>; 3],
 }
 
@@ -66,10 +68,19 @@ impl X11Gamma {
                 .reply()
                 .map_err(err)?;
             if size > 1 {
+                let warm = match (g.red.last(), g.blue.last()) {
+                    (Some(&r), Some(&b)) => ramp::looks_warm(r, b),
+                    _ => true,
+                };
+                let original = if warm || g.red.len() != size {
+                    ramp::ramps(size, NEUTRAL_TEMP)
+                } else {
+                    [g.red, g.green, g.blue]
+                };
                 crtcs.push(CrtcGamma {
                     crtc,
                     size,
-                    original: [g.red, g.green, g.blue],
+                    original,
                 });
             }
         }
